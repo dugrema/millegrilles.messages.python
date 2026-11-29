@@ -288,7 +288,7 @@ class FormatteurMessageMilleGrilles:
         if meta_dechiffrage:
             dechiffrage['cles'] = meta_dechiffrage['cles']
         if domaines_signature_dict:
-            dechiffrage['signature']: domaines_signature_dict
+            dechiffrage['signature'] = domaines_signature_dict
 
         payload = {
             'dechiffrage': dechiffrage,

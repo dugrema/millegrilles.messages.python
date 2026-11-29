@@ -11,8 +11,6 @@ class DateFormatEncoder(json.JSONEncoder):
         if isinstance(obj, datetime.datetime):
             return int(obj.timestamp())
 
-        # Let the base class default method raise the TypeError
-        try:
-            return json.JSONEncoder.default(self, obj)
-        except TypeError:
-            return str(obj)
+        # Let the base class default method raise TypeError for unsupported types.
+        # Silently stringifying objects corrupts signed payloads.
+        return json.JSONEncoder.default(self, obj)

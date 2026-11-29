@@ -6,7 +6,6 @@ import threading
 
 from aiohttp import TCPConnector
 from asyncio import TaskGroup
-from ssl import SSLContext, VerifyMode
 from typing import Optional, Union, Callable, Awaitable, Any
 from urllib.parse import urlparse
 
@@ -281,18 +280,21 @@ class MilleGrillesBusContext:
     def get_tcp_connector(self) -> TCPConnector:
         # Prepare connection information (SSL)
         ssl_context = False
-        verify = True
         filehost = self.filehost
         if filehost:
             if filehost.filehost_params.method == 'millegrille':
                 ssl_context = self.ssl_context
             elif filehost.filehost_params.method == 'nocheck':
-                verify = False
+                # nocheck is unsafe: TLS verification is skipped entirely.
+                # The value comes from load_filehost_configuration (remotely configured).
+                self.__logger.error(
+                    "filehost method 'nocheck' is not supported: TLS verification must be enabled. "
+                    "Ignoring remotely-configured nocheck setting.")
+                # Fall through to use ssl_context (millegrille CA verification)
+                ssl_context = self.ssl_context
 
         if ssl_context:
             connector = TCPConnector(ssl=ssl_context)
-        elif not verify:
-            connector = TCPConnector(verify_ssl=False)
         else:
             connector = TCPConnector()
 
@@ -347,7 +349,9 @@ class MilleGrillesBusContext:
         #     self.filehost = None
 
 def _load_ssl_context(configuration: MilleGrillesBusConfiguration) -> ssl.SSLContext:
-    ssl_context = SSLContext()
+    # Use create_default_context for proper hostname verification and secure defaults
+    ssl_context = ssl.create_default_context(purpose=ssl.Purpose.CLIENT_AUTH, cafile=configuration.ca_path)
+    ssl_context.minimum_version = ssl.TLSVersion.TLSv1_2
 
     LOGGER.debug("Load web certificate %s" % configuration.cert_path)
     try:
@@ -355,13 +359,6 @@ def _load_ssl_context(configuration: MilleGrillesBusConfiguration) -> ssl.SSLCon
     except FileNotFoundError:
         files = "%s or %s" % (configuration.cert_path, configuration.key_path)
         raise ConfigurationFileError(files)
-
-    try:
-        ssl_context.load_verify_locations(cafile=configuration.ca_path)
-    except FileNotFoundError:
-        raise ConfigurationFileError(configuration.ca_path)
-
-    ssl_context.verify_mode = VerifyMode.CERT_REQUIRED
 
     return ssl_context
 

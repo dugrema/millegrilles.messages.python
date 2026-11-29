@@ -253,9 +253,12 @@ class MilleGrillesPikaQueueConsumer:
                 try:
                     decrypted_content = dechiffrer_reponse(self._context.signing_key, original)
                     message_wrapper.set_parsed_dechiffre(decrypted_content)
-                except KeyError:
-                    # Unable to decrypt message - it me not be intended for this instance (e.g. web relay)
-                    pass
+                except Exception:
+                    # Unable to decrypt message — it may not be intended for this instance
+                    # (e.g. web relay), or the ciphertext is malformed/corrupted.
+                    # Must never cancel the consumer task group.
+                    self.__logger.info("MESSAGE DROPPED: Unable to decrypt", exc_info=True)
+                    message_wrapper = None
 
             try:
                 if message_wrapper and message_wrapper.est_valide:

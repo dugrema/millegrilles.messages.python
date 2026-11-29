@@ -73,10 +73,10 @@ class MilleGrillesPikaBusConnection(StopListener):
         enveloppe_cert = self.__context.signing_key.enveloppe
         idmg = enveloppe_cert.idmg
 
-        tls_context = ssl.SSLContext(ssl.PROTOCOL_TLS)
-        tls_context.verify_mode = ssl.CERT_REQUIRED
-        tls_context.load_verify_locations(self.__context.configuration.ca_path)
+        # Use create_default_context for proper hostname verification and secure defaults
+        tls_context = ssl.create_default_context(purpose=ssl.Purpose.CLIENT_AUTH, cafile=self.__context.configuration.ca_path)
         tls_context.load_cert_chain(self.__context.configuration.private_cert_path, self.__context.configuration.key_path)
+        tls_context.minimum_version = ssl.TLSVersion.TLSv1_2
         ssl_options = pika.SSLOptions(tls_context, hostname)
 
         parameters = pika.ConnectionParameters(

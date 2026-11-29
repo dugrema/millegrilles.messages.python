@@ -50,12 +50,6 @@ def dechiffrer_cle_ed25519(enveloppe, cle_secrete: Union[bytes, str]) -> str:
     # Hacher avec blake2s-256
     password = hacher_to_digest(cle_handshake, 'blake2s-256')
 
-    if len(cle_secrete_bytes) == 32:
-        # Le password est la cle derivee secrete du message (chiffree avec la cle de millegrille)
-        # if isinstance(password, bytes):
-        #     password = password.decode('utf-8')
-        return password
-
     # Deriver le nonce a partir de la cle publique
     nonce = hacher_to_digest(cle_secrete_bytes[0:32], 'blake2s-256')[0:12]
 

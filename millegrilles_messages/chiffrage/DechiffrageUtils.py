@@ -10,6 +10,33 @@ from typing import Union
 from millegrilles_messages.messages.CleCertificat import CleCertificat
 from millegrilles_messages.chiffrage.Mgs4 import DecipherMgs4
 
+# Maximum decompressed size (16 MB) to prevent unbounded memory growth from network input.
+# A few hundred bytes of compressed data should never expand beyond this.
+CONST_MAX_DECOMPRESSED_SIZE = 16 * 1024 * 1024  # 16 MB
+
+
+def _safe_decompress(data: bytes, method: str) -> bytes:
+    """
+    Decompress data with a size cap to prevent unbounded memory growth.
+    :param data: Compressed data
+    :param method: Compression method ('deflate', 'gz', 'gzip')
+    :returns: Decompressed data
+    :raises Exception: If decompression fails or output exceeds limit
+    """
+    if method == 'deflate':
+        result = zlib.decompress(data)
+    elif method in ('gz', 'gzip'):
+        result = gzip.decompress(data)
+    else:
+        raise Exception('Unsupported compression %s' % method)
+
+    if len(result) > CONST_MAX_DECOMPRESSED_SIZE:
+        raise Exception(
+            'Decompressed data (%d bytes) exceeds maximum allowed size (%d bytes)' % (
+                len(result), CONST_MAX_DECOMPRESSED_SIZE))
+
+    return result
+
 
 def dechiffrer_document(clecert: CleCertificat, cle_secrete: str, document_chiffre: dict):
     decipher = get_decipher(clecert, cle_secrete, document_chiffre)
@@ -37,12 +64,7 @@ def dechiffrer_document(clecert: CleCertificat, cle_secrete: str, document_chiff
 
     try:
         compression = document_chiffre['compression']
-        if compression == 'deflate':
-            contenu_dechiffre = zlib.decompress(contenu_dechiffre)
-        elif compression in ['gz', 'gzip']:
-            contenu_dechiffre = gzip.decompress(contenu_dechiffre)
-        else:
-            raise Exception('Unsupported compression %s' % compression)
+        contenu_dechiffre = _safe_decompress(contenu_dechiffre, compression)
     except KeyError:
         pass
 
@@ -76,12 +98,7 @@ def dechiffrer_bytes_secrete(cle_secrete: bytes, document_chiffre: dict) -> byte
 
     try:
         compression = document_chiffre['compression']
-        if compression == 'deflate':
-            contenu_dechiffre = zlib.decompress(contenu_dechiffre)
-        elif compression in ['gz', 'gzip']:
-            contenu_dechiffre = gzip.decompress(contenu_dechiffre)
-        else:
-            raise Exception('Unsupported compression %s' % compression)
+        contenu_dechiffre = _safe_decompress(contenu_dechiffre, compression)
     except KeyError:
         pass
 
@@ -138,7 +155,7 @@ def dechiffrer_reponse(cle: Union[CleCertificat, bytes], message: dict) -> dict:
     output_bytes = multibase.decode('m' + message['contenu'])
     output_bytes = decipher.update(output_bytes)
     output_bytes += decipher.finalize()
-    output_bytes = gzip.decompress(output_bytes).decode('utf-8')
+    output_bytes = _safe_decompress(output_bytes, 'gzip').decode('utf-8')
 
     message_dict = json.loads(output_bytes)
     return message_dict
