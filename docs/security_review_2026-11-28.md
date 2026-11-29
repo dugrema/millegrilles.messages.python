@@ -379,6 +379,8 @@ The following changes were applied on 2026-11-29 as a non-breaking patch. No wir
 | MG-SEC-06 | Fixed `dechiffrage['signature']: domaines_signature_dict` (annotated expression) → `=` (assignment) so domain signatures actually reach the wire | `messages/FormatteurMessages.py` | Applied |
 | MG-SEC-10 | `Encoders.DateFormatEncoder.default` now lets the base class raise `TypeError` for non-datetime objects instead of silently stringifying them | `messages/Encoders.py` | Applied |
 | MG-SEC-10 | All decompression goes through `_safe_decompress()` with a 16 MB output cap; rejects oversized payloads | `chiffrage/DechiffrageUtils.py` | Applied |
+| — | Deleted `millegrilles_messages.backup` package (Backup, Migrer, Restaurer, ExtracteurGrosFichiers — 9 files, ~2 386 LOC) and its three `bin/` scripts (`migrer.sh`, `regenerer.sh`, `restaurer.sh`) | `millegrilles_messages/backup/`, `bin/migrer.sh`, `bin/regenerer.sh`, `bin/restaurer.sh` | Applied |
+| — | Deleted most of `docker_obsolete/`; retained only `Entretien.py` (one class still used by downstream projects) | `docker_obsolete/` | Partially applied |
 
 ### Findings not yet fixed (out of scope for this patch)
 
@@ -412,19 +414,19 @@ Since you are already in deletion mode, these came out of the same greps and are
 | `SignatureDomaines.verifier()` | `test/SignatureDomainesTest.py` only | Dead *verifier* for a signature the format never emits (MG-SEC-06). Either wire it into the decryption path or delete both it and the signing side. |
 | `ChiffrageUtils.generer_signature_identite_cle` | emitted at `Notifications.py:143-149`, **verified nowhere** | Produces a value nothing checks (MG-SEC-06). Delete or implement a real verifier. |
 | `valider_certificat_tiers()` | — | Broken as documented (MG-SEC-05). If nothing downstream calls it, delete rather than fix. |
-| `docker_obsolete/` | **live**: `MilleGrillesConnecteur.py:10` | Not a free deletion — needs `MilleGrillesConnecteur.py` edited. See MG-SEC-11. |
-| `bin/` scripts | `migrer.sh`, `regenerer.sh`, `restaurer.sh` → obsolete `backup/`; `docker_setup.sh`, `runDigest.py` → check separately | First three go with `backup/`. |
+| `docker_obsolete/` | **live**: `MilleGrillesConnecteur.py:10` | Partially deleted (only `Entretien.py` kept). See MG-SEC-11. |
+| `bin/` scripts | `migrer.sh`, `regenerer.sh`, `restaurer.sh` → **deleted** with `backup/` | |
 
-One caution: `docker_obsolete/` and `backup/` look alike from the name but are not alike in fact — `backup/` was self-contained and deleted cleanly, `docker_obsolete/` is imported by the package's main entry point. Do not extend the "obsolete means removable" assumption to it.
+One caution: `docker_obsolete/` and `backup/` look alike from the name but are not alike in fact — `backup/` was self-contained and has been deleted cleanly; `docker_obsolete/` is imported by the package's main entry point. Of the five files in `docker_obsolete/`, four have been removed — only `Entretien.py` was retained because it contains one class still used by other downstream projects. Do not extend the "obsolete means removable" assumption to any remaining `docker_obsolete/` code.
 
 ## Appendix A — Scope detail
 
 | Package | Files | LOC |
 |---|---|---|
 | `messages/` | 14 | 3632 |
-| `backup/` | 9 | 2386 |
+| ~~`backup/`~~ | ~~9~~ | ~~2386~~ |
 | `bus/` | 9 | 1935 |
-| `docker_obsolete/` | 5 | 1549 |
+| `docker_obsolete/` | ~~5~~ 1 (`Entretien.py` kept) | ~~1549~~ ~300 |
 | `chiffrage/` | 7 | 856 |
 | `certificats/` | 8 | 750 |
 | `pika/` | 2 | 549 |
@@ -432,11 +434,11 @@ One caution: `docker_obsolete/` and `backup/` look alike from the name but are n
 | `structs/` + `jobs/` + root | ~9 | ~228 |
 | `bin/` | scripts | — |
 
-Reviewed line-by-line: all of `chiffrage/`, `messages/` (validation, enveloppe, clés, formats, hashing, params), `bus/` (connection, context, queue, channel), `pika/`, `backup/` (Backup, Migrer, Restaurer, ExtracteurGrosFichiers — now flagged obsolete by maintainer), `certificats/` (Generes, Extensions, Certificats*, CertificatsInstance/Usager/Web/Millegrille), `utils/` (TarStream, FilePartUploader), `jobs/Intake.py`, plus `Dockerfile`, `requirements.txt`, `setup.py`, `build.sh`, `doc/`.
+Reviewed line-by-line: all of `chiffrage/`, `messages/` (validation, enveloppe, clés, formats, hashing, params), `bus/` (connection, context, queue, channel), `pika/`, ~~`backup/` (Backup, Migrer, Restaurer, ExtracteurGrosFichiers — now flagged obsolete by maintainer; **deleted**)~~, `certificats/` (Generes, Extensions, Certificats*, CertificatsInstance/Usager/Web/Millegrille), `utils/` (TarStream, FilePartUploader), `jobs/Intake.py`, plus `Dockerfile`, `requirements.txt`, `setup.py`, `build.sh`, `doc/`.
 
-Not reviewed in depth: `docker_obsolete/` beyond the socket-connection surface and its live import from `MilleGrillesConnecteur.py` (1549 LOC of deprecated code — recommend deleting rather than reviewing).
+Not reviewed in depth: `docker_obsolete/` (now down to one file, `Entretien.py`) beyond the socket-connection surface and its live import from `MilleGrillesConnecteur.py` (~300 LOC of deprecated code — no further action taken; the retained class is used by other projects).
 
-**Deletion-safety check (run before recommending removal):** `grep -rn "from millegrilles_messages.backup\|import backup"` across the repo, excluding `venv/` and `backup/` itself, returns nothing — `backup/` is self-contained. `bin/regenerer.sh`, `bin/migrer.sh` and `bin/restaurer.sh` invoke `python3 -m millegrilles_messages.backup` and are its only callers, so the package and the three scripts come out together. `docker_obsolete/`, by contrast, **is** imported from live code (`MilleGrillesConnecteur.py:10`) and cannot be deleted without editing that file.
+**Deletion-safety check (run before recommending removal):** `grep -rn "from millegrilles_messages.backup\|import backup"` across the repo, excluding `venv/` and `backup/` itself, returns nothing — `backup/` is self-contained. `bin/regenerer.sh`, `bin/migrer.sh` and `bin/restaurer.sh` invoke `python3 -m millegrilles_messages.backup` and are its only callers. **`backup/` and its three `bin/` scripts have been deleted in full.** `docker_obsolete/`, by contrast, **is** imported from live code (`MilleGrillesConnecteur.py:10`) and cannot be deleted without editing that file.
 
 Note also that `__pycache__` directories contain both `cpython-312` and `cpython-314` byte-code, i.e. this code has been executed under both 3.12 and 3.14 at some point — relevant to any guarantee that depends on a Python version default, such as the `tarfile` extraction filter in PoC 3.
 

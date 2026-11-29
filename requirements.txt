@@ -1,22 +1,22 @@
 pika>=1.3.2
 
-urllib3>=2.0.0
-requests>=2.31.0
+urllib3>=2.8.0
+requests>=2.34.2
 asyncio>=3.4.3,<4
-aiohttp>=3.10.0
+aiohttp>=3.12.13
 
-certifi>=2023.7.22
+certifi>=2026.10.23
 certvalidator>=0.11.1
-cryptography>=44,<46
-pycryptodome>=3.15.0,<4
-base58>=2.0.1
-py-multihash>=2.0.1
-py-multibase>=1.0.3
-pyopenssl>=24.0.0
-pynacl>=1.5.0
+cryptography>=45,<46
+pycryptodome>=3.24.1,<4
+base58>=2.1.1
+py-multihash>=3.0.0
+py-multibase>=2.0.0
+pyopenssl>=25.3.0
+pynacl>=1.6.2
 
-pytz>=2023.3
+pytz>=2026.5
 
-psutil>=5.8.0
-docker>=7.0.0
-redis>=5.0.0
+psutil>=7.2.0
+docker>=7.2.0
+redis>=8.1.0
