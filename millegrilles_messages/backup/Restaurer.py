@@ -322,7 +322,7 @@ class RestaurateurTransactions:
         await self.restaurer()
 
     def touch_activite_transactions(self, label: Optional[str] = None, desactiver_timeout=False):
-        now = datetime.datetime.utcnow()
+        now = datetime.datetime.now(datetime.timezone.utc)
         self.__logger.debug("touch_activite_transactions Touch activite transactions %s : %s (desactive: %s)" % (label, now, desactiver_timeout))
         self.__date_recu_catalogue = now
         self.__timeout_traitement_catalogue_desactive = desactiver_timeout
@@ -355,7 +355,7 @@ class RestaurateurTransactions:
         while len(pending) > 0:
             done, pending = await asyncio.wait(pending, timeout=5)
             self.__logger.info("restaurer Emettre rapport restauration, transactions traitees : %d" % self.__compte_transactions_traitees)
-            now = datetime.datetime.utcnow()
+            now = datetime.datetime.now(datetime.timezone.utc)
             if self.__timeout_traitement_catalogue_desactive is False and \
                     now - expiration_attente > self.__date_recu_catalogue:
                 raise Exception('restaurer Erreur restauration - timeout attente transactions : %s (derniere action %s)' % (now, self.__date_recu_catalogue))
@@ -550,7 +550,7 @@ class RestaurateurTransactions:
                                              nowait=True)
 
         # Dechiffrer transactions
-        debut_dechiffrage = datetime.datetime.utcnow()
+        debut_dechiffrage = datetime.datetime.now(datetime.timezone.utc)
         try:
             self.touch_activite_transactions("traiter_transactions_fichier Dechiffrer transactions", desactiver_timeout=True)
             self.__logger.info("Debut dechiffrage")
@@ -583,7 +583,7 @@ class RestaurateurTransactions:
             self.touch_activite_transactions("traiter_transactions_fichier Transactions dechiffrees", desactiver_timeout=False)
 
         if self.__logger.isEnabledFor(logging.INFO):
-            duree_dechiffrage = datetime.datetime.utcnow() - debut_dechiffrage
+            duree_dechiffrage = datetime.datetime.now(datetime.timezone.utc) - debut_dechiffrage
             self.__logger.info("Duree dechiffrage : %s", duree_dechiffrage)
             date_backup = datetime.datetime.fromtimestamp(backup['date_transactions_debut'], tz=pytz.UTC)
             self.__logger.info("%s (%s) restaurer %d transactions" % (domaine, date_backup, nombre_transactions_catalogue))

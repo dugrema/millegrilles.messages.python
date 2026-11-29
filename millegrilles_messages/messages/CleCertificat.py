@@ -4,7 +4,6 @@ import multibase
 
 from typing import Optional, Union
 
-from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives.serialization import load_pem_private_key, Encoding, PublicFormat, PrivateFormat, \
     BestAvailableEncryption, NoEncryption
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
@@ -31,7 +30,6 @@ class CleCertificat:
         private_key = load_pem_private_key(
             pem_key,
             password=password,
-            backend=default_backend()
         )
 
         enveloppe = EnveloppeCertificat.from_pem(pem_certificat)

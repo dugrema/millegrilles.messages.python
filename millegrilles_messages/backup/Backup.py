@@ -68,7 +68,7 @@ class GenerateurBackup:
         if self.__enveloppe_ca is None:
             raise ValueError('enveloppe_ca doit etre initialise')
 
-        date_courante = datetime.datetime.utcnow().strftime('%Y%m%dT%H%M%SZ')
+        date_courante = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
         nom_archive = '%s.tar.xz' % repertoire
         commande = ['tar', 'c', '-Jf', nom_archive, repertoire]
 

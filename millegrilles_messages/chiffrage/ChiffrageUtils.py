@@ -31,10 +31,10 @@ class ParametresChiffrage:
 
 def generer_info_chiffrage(cle_secrete: bytes, iv: Optional[bytes], tag: Optional[bytes], header: Optional[bytes],
                            hachage: Optional[Union[bytes, str]],
-                           enveloppes: Optional[list[EnveloppeCertificat]] = None, public_peer: Optional[bytes] = None):
+                           enveloppes: Optional[list[EnveloppeCertificat]] = None):
 
-    if (enveloppes is None or len(enveloppes) == 0) and public_peer is None:
-        raise ValueError("Aucuns certificats/public_peer fournis")
+    if enveloppes is None or len(enveloppes) == 0:
+        raise ValueError("Aucuns certificats fournis")
 
     if iv is not None:
         iv_str = multibase.encode('base64', iv).decode('utf-8')[1:]
@@ -49,10 +49,7 @@ def generer_info_chiffrage(cle_secrete: bytes, iv: Optional[bytes], tag: Optiona
     else:
         header_str = None
 
-    if public_peer is not None:
-        cle = multibase.encode('base64', public_peer).decode('utf-8')[1:]
-    else:
-        cle = None
+    cle = None
 
     if hachage is not None:
         if isinstance(hachage, bytes):
@@ -75,7 +72,8 @@ def generer_info_chiffrage(cle_secrete: bytes, iv: Optional[bytes], tag: Optiona
             if enveloppe.is_root_ca is True:
                 if cle is None:
                     cle = cle_asym
-                cles[fingerprint] = cle  # Remplacer cle par version courte (public peer) au besoin
+                # Note: Do NOT overwrite cles[fingerprint] with cle/public_peer
+                # The encrypted key must remain in cles[fingerprint]
             else:
                 # Selectionner une partition au hasard (si plus d'une cle de maitre des cles)
                 partition = fingerprint

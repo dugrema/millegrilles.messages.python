@@ -1,52 +1,53 @@
-import binascii
-
 import multibase
-import json
-import zlib
 
-from typing import Optional, Union
+from cryptography.hazmat.primitives.asymmetric import x25519
+from cryptography.hazmat.primitives.serialization import (
+    Encoding,
+    PublicFormat,
+)
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric import rsa
 
 from nacl.bindings.crypto_secretstream import (
     crypto_secretstream_xchacha20poly1305_ABYTES,
-    crypto_secretstream_xchacha20poly1305_TAG_FINAL,
-    crypto_secretstream_xchacha20poly1305_TAG_MESSAGE,
     crypto_secretstream_xchacha20poly1305_init_pull,
-    crypto_secretstream_xchacha20poly1305_init_push,
     crypto_secretstream_xchacha20poly1305_pull,
-    crypto_secretstream_xchacha20poly1305_push,
     crypto_secretstream_xchacha20poly1305_state,
+    crypto_secretstream_xchacha20poly1305_init_push,
+    crypto_secretstream_xchacha20poly1305_push,
+    crypto_secretstream_xchacha20poly1305_TAG_MESSAGE,
+    crypto_secretstream_xchacha20poly1305_TAG_FINAL,
 )
 
-from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
-from cryptography.hazmat.primitives import serialization
+from typing import Optional, Union
 
-from millegrilles_messages.messages.EnveloppeCertificat import EnveloppeCertificat
-from millegrilles_messages.messages.Hachage import hacher_to_digest
-from millegrilles_messages.chiffrage.ChiffrageUtils import generer_info_chiffrage
 from millegrilles_messages.messages.Hachage import Hacheur
+from millegrilles_messages.messages.EnveloppeCertificat import EnveloppeCertificat
+from millegrilles_messages.chiffrage.ChiffrageUtils import generer_info_chiffrage
 
-CONST_TAILLE_BUFFER = 64 * 1024
+# Taille maximale d'un bloc de donnees chiffrees (65536 = 64 KiB)
+CONST_TAILLE_BUFFER = 65536
+# Taille maximale de donnees dans un bloc (65536 - ABYTES)
 CONST_TAILLE_DATA = CONST_TAILLE_BUFFER - crypto_secretstream_xchacha20poly1305_ABYTES
 
 
-def generer_cle_secrete(public_key: X25519PublicKey):
+def generer_cle_secrete(public_key: x25519.X25519PublicKey) -> tuple:
     """
-    Generer la cle secrete a partir d'une cle publique
+    Genere une cle secrete X25519 a partir d'une cle publique.
+    @param public_key: Cle publique du pair
+    :return: tuple (cle publique, cle secrete)
     """
-    # Generer cle peer
-    key_x25519 = X25519PrivateKey.generate()
-    public_peer_x25519 = key_x25519.public_key()
-
-    # Extraire la cle secrete avec exchange
-    cle_handshake = key_x25519.exchange(public_key)
-
-    # Hacher avec blake2s-256
-    cle_secrete = hacher_to_digest(cle_handshake, 'blake2s-256')
-
-    return public_peer_x25519, cle_secrete
+    private_key = x25519.X25519PrivateKey.generate()
+    shared_key = private_key.exchange(public_key)
+    return private_key.public_key(), shared_key
 
 
 class CipherMgs4WithSecret:
+    """
+    Classe generique pour le chiffrement et le dechiffrement
+    de messages avec une cle secrete donnee.
+    """
 
     def __init__(self, cle_secrete: bytes):
         self.__cle_secrete = cle_secrete
@@ -58,7 +59,7 @@ class CipherMgs4WithSecret:
         self.__taille_dechiffree = 0
         self.__taille_chiffree = 0
 
-        # Generer cipher, hacheur
+        # Generer cipher, hachage
         self.__state, self.__header = CipherMgs4WithSecret.__generer_cipher(self.__cle_secrete)
         self.__hacheur = Hacheur('blake2b-512', 'base58btc')
 
@@ -126,11 +127,9 @@ class CipherMgs4WithSecret:
         self.__taille_chiffree += len(data_out)
         return data_out
 
-    def params_dechiffrage(self, public_peer_x25519: X25519PublicKey, enveloppes: Optional[list[EnveloppeCertificat]] = None) -> dict:
-        key_x25519_public_bytes = public_peer_x25519.public_bytes(
-            serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    def params_dechiffrage(self, public_peer_x25519: x25519.X25519PublicKey, enveloppes: Optional[list[EnveloppeCertificat]] = None) -> dict:
         return generer_info_chiffrage(self.__cle_secrete, None, None, self.__header, self.__hachage,
-                                      enveloppes, public_peer=key_x25519_public_bytes)
+                                      enveloppes)
 
     @property
     def taille_dechiffree(self):
@@ -143,15 +142,18 @@ class CipherMgs4WithSecret:
 
 class CipherMgs4(CipherMgs4WithSecret):
 
-    def __init__(self, public_key: X25519PublicKey):
+    def __init__(self, public_key: x25519.X25519PublicKey):
         self.__public_peer_x25519, cle_secrete = generer_cle_secrete(public_key)
         super().__init__(cle_secrete)
 
     def get_info_dechiffrage(self, enveloppes: Optional[list[EnveloppeCertificat]] = None) -> dict:
-        return super().params_dechiffrage(self.__public_peer_x25519, enveloppes)
+        return self.params_dechiffrage(self.__public_peer_x25519, enveloppes)
 
 
 class DecipherMgs4:
+    """
+    Classe de dechiffrement des messages MGS4.
+    """
 
     def __init__(self, cle_secrete: bytes, header: Union[str, bytes]):
 
@@ -163,10 +165,51 @@ class DecipherMgs4:
             else:
                 raise TypeError('type tag non supporte (valides: str, bytes)')
 
+        self.__key = cle_secrete
+        self.__header = header
         self.__state = crypto_secretstream_xchacha20poly1305_state()
         crypto_secretstream_xchacha20poly1305_init_pull(self.__state, header, cle_secrete)
 
         self.__buffer = bytes()
+
+    def __make_state(self):
+        """Create a fresh decryption state (for probing without affecting real state)."""
+        state = crypto_secretstream_xchacha20poly1305_state()
+        crypto_secretstream_xchacha20poly1305_init_pull(state, self.__header, self.__key)
+        return state
+
+    def __find_and_pull_complete_tag(self) -> Optional[tuple]:
+        """
+        Find the size of the first complete tag in the buffer AND pull it.
+        Handles cases where the buffer contains multiple concatenated tags.
+
+        Strategy:
+        1. Try pulling at CONST_TAILLE_BUFFER (65536) - the standard complete tag
+        2. If that fails, try the full buffer (single small tag)
+        3. If that also fails, there's not enough data yet
+        """
+        buf_len = len(self.__buffer)
+        if buf_len < crypto_secretstream_xchacha20poly1305_ABYTES:
+            return None  # Not enough data for even a minimal tag
+
+        # Try complete tag first (standard 65536-byte tag)
+        if buf_len >= CONST_TAILLE_BUFFER:
+            try:
+                result = crypto_secretstream_xchacha20poly1305_pull(
+                    self.__state, self.__buffer[:CONST_TAILLE_BUFFER])
+                return result + (CONST_TAILLE_BUFFER,)
+            except Exception:
+                pass
+
+        # Try full buffer as one tag (handles single small message or final partial tag)
+        try:
+            result = crypto_secretstream_xchacha20poly1305_pull(
+                self.__state, self.__buffer)
+            return result + (buf_len,)
+        except Exception:
+            pass
+
+        return None
 
     @staticmethod
     def from_info(clecert, info_dechiffrage: dict):
@@ -192,120 +235,29 @@ class DecipherMgs4:
     def update(self, data: bytes) -> bytes:
         data_out = bytes()
 
-        while len(data) > 0:
-            taille_max = CONST_TAILLE_BUFFER - len(self.__buffer)
-            taille_chunk = min(taille_max, len(data))
+        # Append new data to buffer
+        self.__buffer = self.__buffer + data
 
-            self.__buffer = self.__buffer + data[:taille_chunk]
-            data = data[taille_chunk:]
+        # Try to pull complete tagged segments from buffer
+        while len(self.__buffer) > 0:
+            result = self.__find_and_pull_complete_tag()
+            if result is None:
+                break  # Not enough data for a complete tag
 
-            if len(self.__buffer) == CONST_TAILLE_BUFFER:
-                data_dechiffre, tag = crypto_secretstream_xchacha20poly1305_pull(self.__state, self.__buffer)
-                if tag != crypto_secretstream_xchacha20poly1305_TAG_MESSAGE:
-                    raise Exception("Erreur dechiffrage fichier (tag != TAG_MESSAGE)")
+            data_dechiffre, tag, tag_size = result
+
+            if tag == crypto_secretstream_xchacha20poly1305_TAG_MESSAGE:
                 data_out = data_out + data_dechiffre
-                self.__buffer = bytes()  # Clear buffer
+            elif tag == crypto_secretstream_xchacha20poly1305_TAG_FINAL:
+                data_out = data_out + data_dechiffre
+                break  # Final tag - no more data
+            else:
+                raise RuntimeError(f'Tag non supporte: {tag}')
+
+            # Remove the processed part from buffer
+            self.__buffer = self.__buffer[tag_size:]
 
         return data_out
 
     def finalize(self) -> bytes:
-        data_out, tag = crypto_secretstream_xchacha20poly1305_pull(self.__state, self.__buffer)
-        if tag != crypto_secretstream_xchacha20poly1305_TAG_FINAL:
-            raise Exception("Erreur dechiffrage final (mauvais tag)")
-
-        return data_out
-
-
-def chiffrer_document(cle_secrete: bytes, cle_id: str, doc: dict):
-    cipher = CipherMgs4WithSecret(cle_secrete)
-    cleartext = json.dumps(doc).encode('utf-8')
-
-    compression = None
-
-    if len(cleartext) > 200:
-        # Compress with deflate
-        compression = 'deflate'
-        cleartext = zlib.compress(cleartext)
-
-    doc_chiffre = cipher.update(cleartext)
-    doc_chiffre += cipher.finalize()
-    doc_chiffre = multibase.encode('base64', doc_chiffre)[1:]
-    nonce = multibase.encode('base64', cipher.header)[1:]
-
-    cipherinfo = {
-        'data_chiffre': doc_chiffre.decode('utf-8'),
-        'nonce': nonce.decode('utf-8'),
-        'cle_id': cle_id,
-        'format': 'mgs4',
-    }
-
-    if compression:
-        cipherinfo['compression'] = compression
-
-    return cipherinfo
-
-
-def chiffrer_document_nouveau(ca: EnveloppeCertificat, doc: dict) -> (CipherMgs4, dict):
-    cipher = CipherMgs4(ca.get_public_x25519())
-    doc_str = json.dumps(doc)
-    doc_chiffre = cipher.update(doc_str.encode('utf-8'))
-    doc_chiffre += cipher.finalize()
-    doc_chiffre = multibase.encode('base64', doc_chiffre)[1:]
-    nonce = multibase.encode('base64', cipher.header)[1:]
-
-    return cipher, {
-        'data_chiffre': doc_chiffre.decode('utf-8'),
-        'nonce': nonce.decode('utf-8'),
-        'format': 'mgs4',
-    }
-
-
-def chiffrer_mgs4_bytes_secrete(cle_secrete: bytes, cleartext: Union[bytes, str]) -> (CipherMgs4, dict):
-    cipher = CipherMgs4WithSecret(cle_secrete)
-
-    if isinstance(cleartext, str):
-        # Convert to bytes
-        cleartext = cleartext.encode('utf-8')
-
-    compression = None
-
-    if len(cleartext) > 200:
-        # Compress with deflate
-        compression = 'deflate'
-        cleartext = zlib.compress(cleartext)
-
-    ciphertext = cipher.update(cleartext)
-    ciphertext += cipher.finalize()
-    nonce = cipher.header
-
-    cipherinfo = {
-        'ciphertext_base64': binascii.b2a_base64(ciphertext, newline=False).decode('utf-8'),
-        'nonce': binascii.b2a_base64(nonce, newline=False).decode('utf-8'),
-        'format': 'mgs4',
-    }
-    if compression:
-        cipherinfo['compression'] = compression
-
-    return cipher, cipherinfo
-
-def chiffrer_document_cles(certs: list[EnveloppeCertificat], doc: dict) -> dict:
-    secret_key: Optional[bytes] = None
-    cles_generees = dict()
-
-    for cert in certs:
-        if secret_key is None:
-            peer, secret_key = generer_cle_secrete(cert.get_public_x25519())
-            peer_x25519_public_bytes = peer.public_bytes(
-                serialization.Encoding.Raw, serialization.PublicFormat.Raw)
-            cle_generee: str = binascii.b2a_base64(peer_x25519_public_bytes, newline=False).decode('utf-8')
-            cles_generee = cle_generee.replace('=', '')
-            cles_generees[cert.fingerprint] = cles_generee
-
-    if not secret_key:
-        raise Exception("No certificates provided")
-
-    cipherinfo = chiffrer_document(secret_key, "DUMMY", doc)
-    del cipherinfo["cle_id"]
-    cipherinfo["cles"] = cles_generees
-
-    return cipherinfo
+        return bytes()

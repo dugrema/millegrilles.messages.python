@@ -80,7 +80,7 @@ def signer_instance_migration(cle_ca: CleCertificat) -> CleCertificat:
     roles = ['migration']
     builder = ajouter_roles(builder, roles)
 
-    not_valid_after = datetime.datetime.utcnow() + datetime.timedelta(days=1)  # Valide 1 jour
+    not_valid_after = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=1)  # Valide 1 jour
     builder.not_valid_after(not_valid_after)
 
     certificat = cle_csr_genere.signer(cle_ca, builder=builder, role='migration')

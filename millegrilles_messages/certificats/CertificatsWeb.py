@@ -20,9 +20,9 @@ def __generer_self_signed(server_name: str, type_genere=TypeGenere.ED25519, path
     builder = x509.CertificateBuilder()
 
     # Generer date precedent 2 jours pour faciliter l'upgrade vers un certificat signe (e.g. Let's Encrypt)
-    date_now = datetime.datetime.utcnow() - datetime.timedelta(days=2)
-    date_not_valid_before = datetime.datetime(year=date_now.year, month=date_now.month, day=date_now.day)
-    date_not_valid_after = datetime.datetime.utcnow() + datetime.timedelta(days=730)
+    date_now = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=2)
+    date_not_valid_before = datetime.datetime(year=date_now.year, month=date_now.month, day=date_now.day, tzinfo=datetime.timezone.utc)
+    date_not_valid_after = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=730)
 
     name = x509.Name([
         x509.NameAttribute(x509.name.NameOID.COMMON_NAME, server_name),
@@ -57,8 +57,8 @@ def signer_rsa_web(server_name: str, ca: CleCertificatGenere, hostnames: list[st
 
     enveloppe_csr = CleCsrGenere.build(server_name, type_genere=TypeGenere.RSA, keysize=4096)
 
-    date_now = datetime.datetime.utcnow() - datetime.timedelta(days=2)
-    date_not_valid_before = datetime.datetime(year=date_now.year, month=date_now.month, day=date_now.day)
+    date_now = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=2)
+    date_not_valid_before = datetime.datetime(year=date_now.year, month=date_now.month, day=date_now.day, tzinfo=datetime.timezone.utc)
 
     builder = CertificateBuilder()
     builder = builder.add_extension(x509.SubjectAlternativeName(liste), critical=False)

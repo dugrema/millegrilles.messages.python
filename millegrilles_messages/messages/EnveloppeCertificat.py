@@ -16,9 +16,8 @@ from typing import Optional, Union
 import multibase
 import multihash
 
-from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import hashes
-from cryptography.x509 import load_pem_x509_certificate, ObjectIdentifier, NameOID, SubjectKeyIdentifier, \
+from cryptography.x509 import load_pem_x509_certificate, load_pem_x509_certificates, ObjectIdentifier, NameOID, SubjectKeyIdentifier, \
     AuthorityKeyIdentifier, BasicConstraints, load_der_x509_certificate
 from cryptography.x509.base import Certificate
 from cryptography.x509.extensions import ExtensionNotFound
@@ -60,13 +59,24 @@ class EnveloppeCertificat:
             pem = pem.encode('utf-8')
         elif isinstance(pem, list):
             pem = '\n'.join(pem).encode('utf-8')
-        certificat = load_pem_x509_certificate(pem, backend=default_backend())
+
+        # load_pem_x509_certificates returns ALL certificates in the PEM.
+        # We take the LAST one (the end-entity/signed cert) and use the full
+        # PEM as the chain so chaine_pem() returns the complete chain.
+        try:
+            all_certs = load_pem_x509_certificates(pem)
+        except ValueError:
+            # Fallback for single cert (load_pem_x509_certificates may raise
+            # on some edge cases in older cryptography versions).
+            all_certs = [load_pem_x509_certificate(pem)]
+
+        certificat = all_certs[-1]  # last cert = end-entity cert
         enveloppe = EnveloppeCertificat(certificat, pem)
         return enveloppe
 
     @staticmethod
     def from_der(der: bytes):
-        certificat = load_der_x509_certificate(der, backend=default_backend())
+        certificat = load_der_x509_certificate(der)
         pem = str(certificat.public_bytes(serialization.Encoding.PEM), 'utf-8')
         enveloppe = EnveloppeCertificat(certificat, pem)
         return enveloppe
@@ -277,7 +287,7 @@ class EnveloppeCertificat:
 
     @property
     def _is_valid_at_current_time(self):
-        now = datetime.datetime.utcnow()
+        now = datetime.datetime.now(datetime.timezone.utc)
 
         # Note : utilisation de pytz pour transformer la date vers le format datetime python3
         #        cryptography utilise un format susceptible a epochalypse sur .timestamp()
@@ -472,7 +482,7 @@ def verifier_idmg(idmg: str, certificat_pem: str):
 
 
 def _encoder_idmg(certificat_pem: str, version=IDMG_VERSION_ACTIVE):
-    cert_x509 = load_pem_x509_certificate(certificat_pem.encode('utf-8'), default_backend())
+    cert_x509 = load_pem_x509_certificate(certificat_pem.encode('utf-8'))
     return encoder_idmg_cert(cert_x509, version)
 
 
@@ -540,7 +550,7 @@ def _verifier_idmg(idmg: str, certificat_pem: str):
     else:
         raise IdmgInvalide("Version non supportee : %d" % version)
 
-    cert_x509 = load_pem_x509_certificate(certificat_pem.encode('utf-8'), default_backend())
+    cert_x509 = load_pem_x509_certificate(certificat_pem.encode('utf-8'))
     digest_fingerprint_calcule = cert_x509.fingerprint(hashing_function)
     if digest_recu != digest_fingerprint_calcule:
         raise IdmgInvalide("IDMG ne correspond pas au certificat")

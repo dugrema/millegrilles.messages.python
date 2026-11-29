@@ -10,7 +10,6 @@ import multibase
 import multihash
 
 from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.backends import default_backend
 from multihash.constants import HASH_CODES
 from typing import Union, Optional
 
@@ -35,7 +34,7 @@ class Hacheur:
         self.__hashing_code = hashing_code
 
         hashing_function = map_code_to_hashes(hashing_code)
-        self.__hashing_context = hashes.Hash(hashing_function, backend=default_backend())
+        self.__hashing_context = hashes.Hash(hashing_function)
 
         self.__digest: Optional[bytes] = None
 
@@ -79,7 +78,7 @@ class VerificateurHachage:
         self.__hashing_code = mh.code
 
         hashing_function = map_code_to_hashes(self.__hashing_code)
-        self.__hashing_context = hashes.Hash(hashing_function, backend=default_backend())
+        self.__hashing_context = hashes.Hash(hashing_function)
 
         self.__hachage_calcule: Optional[bytes] = None
 
@@ -126,7 +125,7 @@ def hacher_to_digest(valeur: Union[bytes, str], hashing_code: Union[int, str] = 
         hashing_code = HASH_CODES[hashing_code]
 
     hashing_function = map_code_to_hashes(hashing_code)
-    context = hashes.Hash(hashing_function, backend=default_backend())
+    context = hashes.Hash(hashing_function)
 
     if isinstance(valeur, str):
         valeur = valeur.encode('utf-8')

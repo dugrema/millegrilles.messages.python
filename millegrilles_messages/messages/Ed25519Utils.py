@@ -38,8 +38,7 @@ def dechiffrer_cle_ed25519(enveloppe, cle_secrete: Union[bytes, str]) -> str:
     private_key: X25519PrivateKey = enveloppe.get_private_x25519()
 
     if isinstance(cle_secrete, str):
-        # cle_secrete_bytes = multibase.decode(cle_secrete.encode('utf-8'))
-        cle_secrete_bytes = multibase.decode(cle_secrete)
+        cle_secrete_bytes = multibase.decode('m' + cle_secrete)
     else:
         cle_secrete_bytes = cle_secrete
 

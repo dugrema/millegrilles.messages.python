@@ -10,7 +10,6 @@ from typing import Optional, Union
 
 from cryptography import x509
 from cryptography.x509.base import CertificateBuilder, CertificateSigningRequestBuilder, CertificateSigningRequest
-from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -39,7 +38,7 @@ class EnveloppeCsr:
 
     @staticmethod
     def from_str(csr_str: str):
-        csr = x509.load_pem_x509_csr(csr_str.encode('utf-8'), backend=default_backend())
+        csr = x509.load_pem_x509_csr(csr_str.encode('utf-8'))
         if csr.is_signature_valid is False:
             raise Exception('Signature CSR invalide')
         return EnveloppeCsr(csr)
@@ -89,7 +88,7 @@ class EnveloppeCsr:
             x509.NameAttribute(x509.name.NameOID.ORGANIZATION_NAME, idmg),
         ])
 
-        now = datetime.datetime.utcnow()
+        now = datetime.datetime.now(datetime.timezone.utc)
 
         if not not_before:
             not_before = now - DELTA_INITIAL
@@ -153,7 +152,7 @@ class CleCsrGenere:
             subject.append(x509.NameAttribute(x509.name.NameOID.ORGANIZATION_NAME, idmg))
         builder = builder.subject_name(x509.Name(subject))
 
-        request = builder.sign(cle_privee, algorithm, default_backend())
+        request = builder.sign(cle_privee, algorithm)
 
         return CleCsrGenere(request, cle_privee, password)
 
@@ -163,12 +162,11 @@ class CleCsrGenere:
         if password is not None:
             password_bytes = password.encode('utf-8')
 
-        csr = x509.load_pem_x509_csr(csr_str.encode('utf-8'), backend=default_backend())
+        csr = x509.load_pem_x509_csr(csr_str.encode('utf-8'))
 
         cle_privee = serialization.load_pem_private_key(
             cle.encode('utf-8'),
-            password=password_bytes,
-            backend=default_backend()
+            password=password_bytes
         )
 
         return CleCsrGenere(csr, cle_privee, password)
@@ -252,9 +250,9 @@ class CleCertificatGenere:
         :return:
         """
         if not_valid_before is None:
-            not_valid_before = datetime.datetime.utcnow() - DELTA_INITIAL
+            not_valid_before = datetime.datetime.now(datetime.timezone.utc) - DELTA_INITIAL
         if not_valid_after is None:
-            not_valid_after = datetime.datetime.utcnow() + DUREE_CERT_DEFAUT
+            not_valid_after = datetime.datetime.now(datetime.timezone.utc) + DUREE_CERT_DEFAUT
         builder = builder.not_valid_before(not_valid_before)
         builder = builder.not_valid_after(not_valid_after)
         builder = builder.serial_number(x509.random_serial_number())
@@ -307,14 +305,12 @@ def signer_certificat(builder: CertificateBuilder, cle_privee_signature,
     if isinstance(cle_privee_signature, RSAPrivateKey):
         certificate = builder.sign(
             private_key=cle_privee_signature,
-            algorithm=hashes.SHA512(),
-            backend=default_backend()
+            algorithm=hashes.SHA512()
         )
     elif isinstance(cle_privee_signature, Ed25519PrivateKey):
         certificate = builder.sign(
             private_key=cle_privee_signature,
-            algorithm=None,
-            backend=default_backend()
+            algorithm=None
         )
     else:
         raise TypeAlgorithmeInconnu()
@@ -332,8 +328,7 @@ def generer_cle_rsa(generer_password=False, keysize=2048, public_exponent=65537)
 
     private_key = rsa.generate_private_key(
        public_exponent=public_exponent,
-       key_size=keysize,
-       backend=default_backend()
+       key_size=keysize
     )
 
     return private_key, password

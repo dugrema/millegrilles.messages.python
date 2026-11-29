@@ -70,7 +70,7 @@ class EmetteurNotifications:
 
         message_chiffre = await self.preparer_contenu(producer, contenu, subject)
 
-        expiration = datetime.datetime.utcnow() + datetime.timedelta(days=7)
+        expiration = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=7)
 
         commande = {
             'expiration': round(expiration.timestamp()),

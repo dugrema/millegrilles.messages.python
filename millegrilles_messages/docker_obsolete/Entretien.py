@@ -29,7 +29,7 @@ class TacheEntretien:
         self.__intervalle_retry = intervalle
 
     async def run(self):
-        now = datetime.datetime.utcnow()
+        now = datetime.datetime.now(datetime.timezone.utc)
         if self.__dernier_entretien is None:
             pass
         elif self.__en_erreur and now - self.__intervalle_retry > self.__dernier_entretien:
