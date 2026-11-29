@@ -350,7 +350,9 @@ class MilleGrillesBusContext:
 
 def _load_ssl_context(configuration: MilleGrillesBusConfiguration) -> ssl.SSLContext:
     # Use create_default_context for proper hostname verification and secure defaults
-    ssl_context = ssl.create_default_context(purpose=ssl.Purpose.CLIENT_AUTH, cafile=configuration.ca_path)
+    # SERVER_AUTH = client verifying server (used for outgoing HTTPS connections)
+    # Client certificates are loaded via load_cert_chain for mTLS.
+    ssl_context = ssl.create_default_context(purpose=ssl.Purpose.SERVER_AUTH, cafile=configuration.ca_path)
     ssl_context.minimum_version = ssl.TLSVersion.TLSv1_2
 
     LOGGER.debug("Load web certificate %s" % configuration.cert_path)

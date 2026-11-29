@@ -61,8 +61,10 @@ class EnveloppeCertificat:
             pem = '\n'.join(pem).encode('utf-8')
 
         # load_pem_x509_certificates returns ALL certificates in the PEM.
-        # We take the LAST one (the end-entity/signed cert) and use the full
-        # PEM as the chain so chaine_pem() returns the complete chain.
+        # We want the end-entity cert (first non-CA cert).
+        # This handles both common orderings:
+        #   end-entity → CA  (pick first non-CA = end-entity)
+        #   CA → end-entity  (skip CA, pick end-entity)
         try:
             all_certs = load_pem_x509_certificates(pem)
         except ValueError:
@@ -70,7 +72,25 @@ class EnveloppeCertificat:
             # on some edge cases in older cryptography versions).
             all_certs = [load_pem_x509_certificate(pem)]
 
-        certificat = all_certs[-1]  # last cert = end-entity cert
+        # Prefer first non-CA certificate (end-entity cert).
+        # This handles PEMs where the root CA is appended after the signed cert.
+        end_entity_cert = None
+        for c in all_certs:
+            try:
+                bc = c.extensions.get_extension_for_class(BasicConstraints)
+                if not bc.value.ca:
+                    end_entity_cert = c
+                    break
+            except ExtensionNotFound:
+                # No BasicConstraints = treat as non-CA (end-entity)
+                end_entity_cert = c
+                break
+
+        if end_entity_cert is None:
+            # Fallback: last cert (original behavior for edge cases)
+            end_entity_cert = all_certs[-1]
+
+        certificat = end_entity_cert
         enveloppe = EnveloppeCertificat(certificat, pem)
         return enveloppe
 
@@ -234,17 +254,13 @@ class EnveloppeCertificat:
 
     @property
     def not_valid_before(self) -> datetime.datetime:
-        # Note : utilisation de pytz pour transformer la date vers le format datetime python3
-        #        cryptography utilise un format susceptible a epochalypse sur .timestamp()
-        #        https://en.wikipedia.org/wiki/Year_2038_problem
-        return pytz.utc.localize(self.__certificat.not_valid_before)
+        # not_valid_before_utc returns a timezone-aware UTC datetime (cryptography ≥ 42.x).
+        return self.__certificat.not_valid_before_utc.replace(tzinfo=datetime.timezone.utc)
 
     @property
     def not_valid_after(self) -> datetime.datetime:
-        # Note : utilisation de pytz pour transformer la date vers le format datetime python3
-        #        cryptography utilise un format susceptible a epochalypse sur .timestamp()
-        #        https://en.wikipedia.org/wiki/Year_2038_problem
-        return pytz.utc.localize(self.__certificat.not_valid_after)
+        # not_valid_after_utc returns a timezone-aware UTC datetime (cryptography ≥ 42.x).
+        return self.__certificat.not_valid_after_utc.replace(tzinfo=datetime.timezone.utc)
 
     @property
     def subject_key_identifier(self):
@@ -289,20 +305,16 @@ class EnveloppeCertificat:
     def _is_valid_at_current_time(self):
         now = datetime.datetime.now(datetime.timezone.utc)
 
-        # Note : utilisation de pytz pour transformer la date vers le format datetime python3
-        #        cryptography utilise un format susceptible a epochalypse sur .timestamp()
-        #        https://en.wikipedia.org/wiki/Year_2038_problem
-        try:
-            is_valid_from = (now > pytz.utc.localize(self.__certificat.not_valid_before))
-            is_valid_to = (now < pytz.utc.localize(self.__certificat.not_valid_after))
-        except TypeError:
-            is_valid_from = (now > self.__certificat.not_valid_before)
-            is_valid_to = (now < self.__certificat.not_valid_after)
+        # The .not_valid_before_utc / .not_valid_after_utc attributes return
+        # timezone-aware datetimes in UTC (cryptography ≥ 42.x), so no
+        # pytz.localize() is needed.
+        is_valid_from = (now > self.__certificat.not_valid_before_utc)
+        is_valid_to = (now < self.__certificat.not_valid_after_utc)
 
         return is_valid_from and is_valid_to
 
     def date_valide_concat(self):
-        date_brute = self.__certificat.not_valid_before
+        date_brute = self.__certificat.not_valid_before_utc
         date_formatte = date_brute.strftime('%Y%m%d%H%M%S')
         return date_formatte
 
@@ -495,10 +507,8 @@ def _encoder_idmg_cert(cert_x509: Certificate, version=IDMG_VERSION_ACTIVE, hash
     # Encoder hachage dans un multihash
     mh = multihash.encode(digest_fingerprint, hashing_code)
 
-    # Note : utilisation de pytz pour transformer la date vers le format datetime python3
-    #        cryptography utilise un format susceptible a epochalypse sur .timestamp()
-    #        https://en.wikipedia.org/wiki/Year_2038_problem
-    date_exp = pytz.utc.localize(cert_x509.not_valid_after)
+    # not_valid_after_utc returns a timezone-aware datetime in UTC.
+    date_exp = cert_x509.not_valid_after_utc
     date_exp_int = int(math.ceil(float(date_exp.timestamp()) / 1000.0))
 
     version_info = IDMG_VERSION_PACK[version]
@@ -555,10 +565,8 @@ def _verifier_idmg(idmg: str, certificat_pem: str):
     if digest_recu != digest_fingerprint_calcule:
         raise IdmgInvalide("IDMG ne correspond pas au certificat")
 
-    # Note : utilisation de pytz pour transformer la date vers le format datetime python3
-    #        cryptography utilise un format susceptible a epochalypse sur .timestamp()
-    #        https://en.wikipedia.org/wiki/Year_2038_problem
-    date_exp = pytz.utc.localize(cert_x509.not_valid_after)
+    # not_valid_after_utc returns a timezone-aware datetime in UTC.
+    date_exp = cert_x509.not_valid_after_utc
     date_exp_int = int(math.ceil(float(date_exp.timestamp()) / 1000.0))
 
     if date_exp_int_recu != date_exp_int:
