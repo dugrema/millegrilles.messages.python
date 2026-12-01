@@ -23,13 +23,14 @@ from cryptography.x509.base import Certificate
 from cryptography.x509.extensions import ExtensionNotFound
 from multihash.constants import HASH_CODES
 from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PublicKey
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PublicKey, X25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric import rsa, ed25519
 from nacl.signing import VerifyKey
 
 from millegrilles_messages.messages import Constantes
 from millegrilles_messages.messages.Hachage import hacher, map_code_to_hashes
 from millegrilles_messages.messages.Ed25519Utils import chiffrer_cle_ed25519
+from millegrilles_messages.certificats.Extensions import ENC_X25519_OID
 
 BEGIN_CERTIFICATE = '-----BEGIN CERTIFICATE-----'
 END_CERTIFICATE = '-----END CERTIFICATE-----'
@@ -394,10 +395,43 @@ class EnveloppeCertificat:
 
         return x25519_public_key
 
+    def get_x25519_public_key_from_cert(self) -> Optional[X25519PublicKey]:
+        """
+        Get the independent X25519 public key from the certificate extension (v2 dual-key).
+        Returns None for legacy certificates (without the extension).
+        Format : [version: 1 byte][x25519_public: 32 bytes]
+        """
+        try:
+            ext = self.certificat.extensions.get_extension_for_oid(ENC_X25519_OID)
+            value = ext.value.value
+            # Format : [version: 1 byte][x25519_public: 32 bytes]
+            if len(value) == 33 and value[0] == 1:
+                x25519_pub_bytes = value[1:]
+                return X25519PublicKey.from_public_bytes(x25519_pub_bytes)
+        except ExtensionNotFound:
+            pass
+        return None
+
     def chiffrage_asymmetrique(self, cle_secrete):
         cle_asym = chiffrer_cle_ed25519(self, cle_secrete)
         fingerprint = self.fingerprint
         return cle_asym, fingerprint
+
+    def chiffrage_asymmetrique_v2(self, cle_secrete: bytes, sender_ed25519_priv_bytes: bytes, sender_idmg: str):
+        """
+        Chiffrer avec le format v2 (cle X25519 independante).
+        """
+        recipient_x25519_pub = self.get_x25519_public_key_from_cert()
+        if recipient_x25519_pub is None:
+            raise ValueError(
+                "Le certificat destinataire n'a pas d'extension de cle X25519 independante. "
+                "Utilisez chiffrage_asymmetrique() pour les certificats legaux."
+            )
+        from millegrilles_messages.messages.Ed25519Utils import chiffrer_cle_ed25519_v2
+        return chiffrer_cle_ed25519_v2(
+            self, cle_secrete, recipient_x25519_pub,
+            sender_ed25519_priv_bytes, sender_idmg
+        )
 
     def is_rsa(self):
         public_key = self.__certificat.public_key()

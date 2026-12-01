@@ -97,7 +97,22 @@ class MilleGrillesBusConfiguration:
         :param ca_path: CA file
         :return:
         """
-        clecert = CleCertificat.from_files(key_path, cert_path)
+        # Check for separate X25519 private key file
+        # For combined (name.pem) → name.xkey.pem
+        # For split (name.key.pem) → name.xkey.pem
+        path_x25519_key = None
+        if key_path is not None:
+            key_stem = key_path.stem  # e.g., 'manager' from 'manager.pem' or 'manager.key' from 'manager.key.pem'
+            # For split files (name.key.pem), the stem is 'name.key', we want 'name.xkey.pem'
+            if key_stem.endswith('.key'):
+                base_name = key_stem[:-4]  # Remove '.key'
+            else:
+                base_name = key_stem
+            xkey_path = key_path.parent / f"{base_name}.xkey.pem"
+            if xkey_path.exists():
+                path_x25519_key = xkey_path
+
+        clecert = CleCertificat.from_files(key_path, cert_path, path_x25519_key=path_x25519_key)
         clecert.cle_correspondent()  # Ensures the cert/key match
         ca = EnveloppeCertificat.from_file(ca_path)
         idmg = ca.idmg

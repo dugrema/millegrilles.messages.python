@@ -14,6 +14,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
 
 from millegrilles_messages.certificats import Extensions
 from millegrilles_messages.messages.EnveloppeCertificat import EnveloppeCertificat
@@ -112,6 +113,14 @@ class EnveloppeCsr:
             critical=False
         )
 
+        # Copy X25519 encryption key extension from CSR (if present)
+        try:
+            from millegrilles_messages.certificats.Extensions import ENC_X25519_OID
+            x25519_ext = self.__csr_request.extensions.get_extension_for_oid(ENC_X25519_OID)
+            builder = builder.add_extension(x25519_ext.value, critical=False)
+        except Exception:
+            pass  # No X25519 extension in CSR (legacy)
+
         if cle_signature.enveloppe.is_root_ca is False:
             chaine = cle_signature.enveloppe.chaine_pem()
         else:
@@ -123,14 +132,16 @@ class EnveloppeCsr:
 
 class CleCsrGenere:
 
-    def __init__(self, csr_request: CertificateSigningRequest, cle_privee, password: Optional[str] = None):
+    def __init__(self, csr_request: CertificateSigningRequest, cle_privee, password: Optional[str] = None,
+                 cle_x25519_privee: Optional[X25519PrivateKey] = None):
         self.__enveloppe_csr = EnveloppeCsr(csr_request)
         self.__cle_privee = cle_privee
         self.__password = password
+        self.__cle_x25519_privee = cle_x25519_privee  # Independent X25519 private key for v2 encryption
 
     @staticmethod
     def build(cn: str, idmg: Optional[str] = None, builder: Optional[CertificateSigningRequestBuilder] = None, generer_password=False,
-              type_genere=TypeGenere.ED25519, keysize=2048):
+              type_genere=TypeGenere.ED25519, keysize=2048, generer_x25519=False):
 
         if builder is None:
             builder = CertificateSigningRequestBuilder()
@@ -152,9 +163,15 @@ class CleCsrGenere:
             subject.append(x509.NameAttribute(x509.name.NameOID.ORGANIZATION_NAME, idmg))
         builder = builder.subject_name(x509.Name(subject))
 
+        # Generate independent X25519 encryption key if requested
+        cle_x25519_privee = None
+        if generer_x25519:
+            cle_x25519_privee = generer_cle_x25519()
+            builder = ajouter_cle_x25519_csr(builder, cle_x25519_privee)
+
         request = builder.sign(cle_privee, algorithm)
 
-        return CleCsrGenere(request, cle_privee, password)
+        return CleCsrGenere(request, cle_privee, password, cle_x25519_privee)
 
     @staticmethod
     def from_str(csr_str: str, cle: str, password: Optional[str] = None):
@@ -204,9 +221,25 @@ class CleCsrGenere:
 
         return cle_privee_bytes.decode('utf-8')
 
+    def get_pem_cle_x25519(self) -> Optional[str]:
+        """Get the independent X25519 private key as PKCS#8 PEM. Returns None if not present."""
+        if self.__cle_x25519_privee is None:
+            return None
+        cle_x25519_bytes = self.__cle_x25519_privee.private_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PrivateFormat.PKCS8,
+            encryption_algorithm=serialization.NoEncryption()
+        )
+        return cle_x25519_bytes.decode('utf-8')
+
     @property
     def cle_privee(self):
         return self.__cle_privee
+
+    @property
+    def cle_x25519_privee(self) -> Optional[X25519PrivateKey]:
+        """Get the independent X25519 private key (for v2 encryption)."""
+        return self.__cle_x25519_privee
 
     @property
     def cle_publique(self):
@@ -220,7 +253,7 @@ class CleCsrGenere:
                builder: Optional[CertificateBuilder] = None, duree=DUREE_CERT_DEFAUT, not_before: Optional[datetime.datetime] = None):
 
         enveloppe = self.__enveloppe_csr.signer(cle_signature, role, builder, duree, not_before)
-        clecertificat = CleCertificat(self.__cle_privee, enveloppe)
+        clecertificat = CleCertificat(self.__cle_privee, enveloppe, self.__cle_x25519_privee)
         clecertificat_genere = CleCertificatGenere(clecertificat, self.__password)
 
         return clecertificat_genere
@@ -404,3 +437,67 @@ def ajouter_user_id(builder: CertificateBuilder, user_id: str) -> CertificateBui
     oid = Extensions.USERID_OID
     value = user_id.encode('utf-8')
     return builder.add_extension(x509.UnrecognizedExtension(oid, value), critical=False)
+
+
+# ---- Dual-Key: X25519 Encryption Key Extension ----
+
+ENC_X25519_VERSION = 1  # Version byte stored in extension value
+ENC_X25519_PUB_LEN = 32  # X25519 public key length in bytes
+
+
+def generer_cle_x25519() -> X25519PrivateKey:
+    """
+    Generer une cle secrete X25519 independante (non derivee d'Ed25519).
+    :return: Cle secrete X25519
+    """
+    return X25519PrivateKey.generate()
+
+
+def construire_valeur_extension_x25519(cle_publique_x25519: X25519PublicKey) -> bytes:
+    """
+    Construire la valeur de l'extension X.509 pour la cle X25519.
+    Format : [version: 1 byte][x25519_public: 32 bytes]
+    :param cle_publique_x25519: Cle publique X25519
+    :return: Valeur de l'extension en bytes
+    """
+    pub_bytes = cle_publique_x25519.public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw
+    )
+    return bytes([ENC_X25519_VERSION]) + pub_bytes
+
+
+def ajouter_cle_x25519_csr(
+    builder: CertificateSigningRequestBuilder,
+    cle_x25519: X25519PrivateKey
+) -> CertificateSigningRequestBuilder:
+    """
+    Ajouter l'extension de cle publique X25519 a un CSR builder.
+    :param builder: CSR builder
+    :param cle_x25519: Cle X25519 pour extraire la cle publique
+    :return: Builder mis a jour
+    """
+    cle_publique = cle_x25519.public_key()
+    valeur = construire_valeur_extension_x25519(cle_publique)
+    return builder.add_extension(
+        x509.UnrecognizedExtension(Extensions.ENC_X25519_OID, valeur),
+        critical=False
+    )
+
+
+def ajouter_cle_x25519_cert(
+    builder: CertificateBuilder,
+    cle_x25519: X25519PrivateKey
+) -> CertificateBuilder:
+    """
+    Ajouter l'extension de cle publique X25519 a un certificat builder.
+    :param builder: Cert builder
+    :param cle_x25519: Cle X25519 pour extraire la cle publique
+    :return: Builder mis a jour
+    """
+    cle_publique = cle_x25519.public_key()
+    valeur = construire_valeur_extension_x25519(cle_publique)
+    return builder.add_extension(
+        x509.UnrecognizedExtension(Extensions.ENC_X25519_OID, valeur),
+        critical=False
+    )
