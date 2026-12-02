@@ -2,16 +2,19 @@ import pathlib
 
 import multibase
 
-from typing import Optional, Union
+from typing import List, Optional, Union
 
 from cryptography.hazmat.primitives.serialization import load_pem_private_key, Encoding, PublicFormat, PrivateFormat, \
     BestAvailableEncryption, NoEncryption
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from nacl.signing import SigningKey
 
 from millegrilles_messages.messages.EnveloppeCertificat import EnveloppeCertificat
-from millegrilles_messages.messages.Ed25519Utils import chiffrer_cle_ed25519, dechiffrer_cle_ed25519, \
-    chiffrer_cle_ed25519_v2, dechiffrer_cle_ed25519_v2, V2_TOTAL_LEN
+from millegrilles_messages.messages.Ed25519Utils import chiffrer_cle_ed25519, dechiffrer_cle_ed25519
+from millegrilles_messages.messages.cle_entree import (
+    chiffrer_cle_secrete_v2, dechiffrer_cle_secrete_v2, CleEntreeV2
+)
 
 
 class CleCertificat:
@@ -118,16 +121,20 @@ class CleCertificat:
         fingerprint = self.fingerprint
         return cle_asym, fingerprint
 
-    def chiffrage_asymmetrique_v2(self, cle_secrete: bytes, sender_idmg: str) -> str:
+    def chiffrage_asymmetrique_v2(self, cle_secrete: bytes, domaines: List[str]) -> CleEntreeV2:
         """
-        Chiffrer avec le format v2 (cle X25519 independante).
+        Chiffrer avec le format canonique V2 (cle X25519 independante, entree JSON a plat).
+
+        Retourne un dictionnaire `CleEntreeV2` (docs/pqc_design.md §4). Le `keyId` est la
+        signature Ed25519 de `blake2s-256("mg-key-" || json(domaines) || ephPub)`, liee aux
+        domaines (non-repudiation, §4.4). L'emetteur est la cle Ed25519 de ce certificat.
         """
         # Require independent X25519 key — certificate must be re-issued with X25519 extension.
         # This blocks v2 encryption for legacy certificates that don't have an independent key.
         if self.__cle_x25519_privee is None:
             raise ValueError(
                 "Chiffrage v2 bloque : le certificat emetteur n'a pas de cle X25519 independante. "
-                "Le certificat doit etre re-emet avec l'extension de cle X25519 (1.2.3.4.7). "
+                "Le certificat doit etre re-emet avec l'extension de cle X25519 (1.2.3.4.6). "
                 "Les anciens certificats ne peuvent pas utiliser le chiffrage v2."
             )
 
@@ -138,43 +145,26 @@ class CleCertificat:
                 "Utilisez chiffrage_asymmetrique() pour les certificats legaux."
             )
 
-        # Extraire la cle privee Ed25519 pour la signature
-        sender_ed25519_priv_bytes = self.__private_key.private_bytes(
-            encoding=serialization.Encoding.Raw,
-            format=PrivateFormat.Raw,
-            encryption_algorithm=NoEncryption()
-        )
-
-        return chiffrer_cle_ed25519_v2(
-            self.__enveloppe, cle_secrete, recipient_x25519_pub,
-            sender_ed25519_priv_bytes, sender_idmg
+        # L'emetteur signe avec sa propre cle privee Ed25519 (cle du certificat).
+        return chiffrer_cle_secrete_v2(
+            cle_secrete, recipient_x25519_pub, self.__private_key, domaines
         )
 
     def dechiffrage_asymmetrique(self, cle_chiffree: Union[bytes, str]):
         if isinstance(cle_chiffree, str):
             cle_chiffree = multibase.decode('m' + cle_chiffree)
 
-        # Detect v2 format by length (156 bytes = 32B eph_pub + 64B sig + 12B nonce + 48B ct)
-        if len(cle_chiffree) == V2_TOTAL_LEN:
-            # v2 format - requires sender Ed25519 pub key and IDMG for signature verification
-            # This should be called via the dedicated v2 method with proper parameters
-            raise ValueError(
-                "Clé au format v2 détectée (156 bytes). "
-                "Utilisez dechiffrage_asymmetrique_v2() avec la clé publique Ed25519 de l'expéditeur."
-            )
-
         return dechiffrer_cle_ed25519(self, cle_chiffree)
 
     def dechiffrage_asymmetrique_v2(
-        self, cle_chiffree: Union[bytes, str], sender_ed25519_pub: X25519PublicKey, sender_idmg: str
+        self, entry: CleEntreeV2, sender_ed25519_pub: Ed25519PublicKey
     ) -> bytes:
         """
-        Dechiffrer avec le format v2 (cle X25519 independante).
+        Dechiffrer une entree canonique V2 (docs/pqc_design.md §4) avec la cle privee X25519
+        de ce certificat. Verifie la signature `keyId` contre la cle Ed25519 de l'emetteur.
         """
         recipient_x25519_priv = self.get_private_x25519()
-        return dechiffrer_cle_ed25519_v2(
-            cle_chiffree, recipient_x25519_priv, sender_ed25519_pub, sender_idmg
-        )
+        return dechiffrer_cle_secrete_v2(entry, recipient_x25519_priv, sender_ed25519_pub)
 
     def signer(self, message_bytes: bytes):
         signature = self.__private_key.sign(message_bytes)

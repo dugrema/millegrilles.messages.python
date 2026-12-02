@@ -11,7 +11,7 @@ import struct
 import pytz
 import os
 
-from typing import Optional, Union
+from typing import List, Optional, Union
 
 import multibase
 import multihash
@@ -24,12 +24,14 @@ from cryptography.x509.extensions import ExtensionNotFound
 from multihash.constants import HASH_CODES
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PublicKey, X25519PrivateKey
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric import rsa, ed25519
 from nacl.signing import VerifyKey
 
 from millegrilles_messages.messages import Constantes
 from millegrilles_messages.messages.Hachage import hacher, map_code_to_hashes
 from millegrilles_messages.messages.Ed25519Utils import chiffrer_cle_ed25519
+from millegrilles_messages.messages.cle_entree import CleEntreeV2
 from millegrilles_messages.certificats.Extensions import ENC_X25519_OID
 
 BEGIN_CERTIFICATE = '-----BEGIN CERTIFICATE-----'
@@ -417,9 +419,11 @@ class EnveloppeCertificat:
         fingerprint = self.fingerprint
         return cle_asym, fingerprint
 
-    def chiffrage_asymmetrique_v2(self, cle_secrete: bytes, sender_ed25519_priv_bytes: bytes, sender_idmg: str):
+    def chiffrage_asymmetrique_v2(self, cle_secrete: bytes, sender_ed25519_privee: Ed25519PrivateKey, domaines: List[str]) -> CleEntreeV2:
         """
-        Chiffrer avec le format v2 (cle X25519 independante).
+        Chiffrer avec le format canonique V2 (cle X25519 independante, entree JSON a plat).
+
+        Retourne un dictionnaire `CleEntreeV2` (docs/pqc_design.md §4).
         """
         recipient_x25519_pub = self.get_x25519_public_key_from_cert()
         if recipient_x25519_pub is None:
@@ -427,11 +431,8 @@ class EnveloppeCertificat:
                 "Le certificat destinataire n'a pas d'extension de cle X25519 independante. "
                 "Utilisez chiffrage_asymmetrique() pour les certificats legaux."
             )
-        from millegrilles_messages.messages.Ed25519Utils import chiffrer_cle_ed25519_v2
-        return chiffrer_cle_ed25519_v2(
-            self, cle_secrete, recipient_x25519_pub,
-            sender_ed25519_priv_bytes, sender_idmg
-        )
+        from millegrilles_messages.messages.cle_entree import chiffrer_cle_secrete_v2
+        return chiffrer_cle_secrete_v2(cle_secrete, recipient_x25519_pub, sender_ed25519_privee, domaines)
 
     def is_rsa(self):
         public_key = self.__certificat.public_key()
