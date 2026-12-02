@@ -24,6 +24,7 @@ La dechiffrement hybride est gere exclusivement par le KeyMaster (serveur).
 """
 import base64
 import json
+import os
 from typing import List, Optional, TypedDict, Union, Literal
 
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
@@ -61,7 +62,7 @@ class CleEntreeV2(TypedDict, total=False):
     domaines: List[str]
     ephPub: str
     ephAlgo: str
-    nonce: str
+    nonce: str  # base64url 12-byte ChaCha20-Poly1305 nonce (random, CSPRNG, D-004)
     ct: str
     pqcPub: Optional[str]
     pqcAlgo: Optional[str]
@@ -135,9 +136,9 @@ def verifier_keyid(
 # ---------------------------------------------------------------------------
 
 def kdf_classique(shared: bytes, eph_pub: bytes):
-    """KDF classique : `blake2s-256(shared || ephPub)` -> (chacha_key, nonce)."""
+    """KDF classique : `blake2s-256(shared || ephPub)` -> chacha_key (nonce is random, D-004)."""
     h = hacher_to_digest(shared + eph_pub, "blake2s-256")
-    return h, h[:TAILLE_NONCE]
+    return h
 
 
 # ---------------------------------------------------------------------------
@@ -195,8 +196,9 @@ def _chiffrer_cle_secrete_v2_generic(
     # 4. Signature du payload -> keyId.
     keyid = calculer_keyid(sender_ed25519_privee, domaines, eph_pub_raw)
 
-    # 5. KDF + 6. Chiffrement.
-    chacha_key, nonce = kdf_classique(shared, eph_pub_raw)
+    # 5. KDF (key only) + 6. Random nonce + 7. Chiffrement.
+    chacha_key = kdf_classique(shared, eph_pub_raw)
+    nonce = os.urandom(TAILLE_NONCE)  # Random nonce (D-004)
     ct = ChaCha20Poly1305(chacha_key).encrypt(nonce, cle_secrete, None)
 
     # 7. Dictionnaire d'entree.
@@ -276,9 +278,8 @@ def _dechiffrer_cle_secrete_v2_generic(
         raise ValueError(f"cle_entree: algorithme inconnu '{algo}'")
 
     shared = recipient_x_privee.exchange(peer_pub)
-    chacha_key, expected_nonce = kdf_classique(shared, eph_pub_raw)
-    if nonce != expected_nonce:
-        raise ValueError("cle_entree: nonce ne correspond pas au KDF")
+    chacha_key = kdf_classique(shared, eph_pub_raw)
+    # Nonce is random (D-004), read from entry and used directly — no verification.
 
     # 3. Dechiffrement.
     plaintext = ChaCha20Poly1305(chacha_key).decrypt(nonce, ct, None)

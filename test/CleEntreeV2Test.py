@@ -29,7 +29,6 @@ PUB = '8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c'
 KEYID_B64URL = 'ntJbVdRZr09cNCIYvRfwrdQAxk1wXCIbve-CV5Z92R6tjLFyTRYKpDLhR1n3ls9h2jNQ172U1Kr0qZgwVb4FBA'
 KDF_SHARED = bytes.fromhex('c3' * 32)
 KDF_KEY = '43e4622b0b8f539fa8714fca63046fe3046611cdc65d0469f030c74637cc4f5d'
-KDF_NONCE = '43e4622b0b8f539fa8714fca'
 BACKUP_PUB = bytes.fromhex('ab' * 56)
 BACKUP_KEY_ID = 'Jnh3uO2_ug6U0dbd9qLKsg'
 
@@ -54,9 +53,8 @@ def test_calculer_keyid_parcite_rust():
 
 
 def test_kdf_classique_parcite_rust():
-    key, nonce = kdf_classique(KDF_SHARED, EPH_PUB)
+    key = kdf_classique(KDF_SHARED, EPH_PUB)
     assert _hex(key) == KDF_KEY
-    assert _hex(nonce) == KDF_NONCE
 
 
 def test_calculer_backup_key_id_parcite_rust():
