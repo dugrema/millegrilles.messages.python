@@ -134,7 +134,7 @@ class CleCertificat:
         if self.__cle_x25519_privee is None:
             raise ValueError(
                 "Chiffrage v2 bloque : le certificat emetteur n'a pas de cle X25519 independante. "
-                "Le certificat doit etre re-emet avec l'extension de cle X25519 (1.2.3.4.6). "
+                "Le certificat doit etre re-emet avec l'extension de cle X25519 (1.2.3.4.7). "
                 "Les anciens certificats ne peuvent pas utiliser le chiffrage v2."
             )
 

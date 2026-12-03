@@ -24,6 +24,13 @@ DELEGATION_DOMAINES_OID = ObjectIdentifier('1.2.3.4.5')
 # Exemple : Publication:forum_id=abc1234,GrosFichiers:uuid_collection=abcd1234;uuid_collection=abcd1235
 DELEGATIONS_SOUSDOMAINES_OID = ObjectIdentifier('1.2.3.4.6')
 
-# Cle X25519 independante pour le chiffrage (non derivee d'Ed25519)
-# Valeur : [version: 1 byte][x25519_public: 32 bytes]
-ENC_X25519_OID = ObjectIdentifier('1.2.3.4.7')
+# X-Key (classical KEM: X25519/X448) — cle independante pour le chiffrage
+# Valeur : [algo: 1 byte][public_key: variable]
+OID_X_KEY = ObjectIdentifier('1.2.3.4.7')
+
+# Alias pour compatibilite avec l'ancien nom (ENC_X25519_OID)
+ENC_X25519_OID = OID_X_KEY
+
+# X-PQC-Key (quantum KEM: ML-KEM) — cle independante pour le chiffrage hybride
+# Valeur : [algo: 1 byte][public_key: variable]
+OID_X_PQC_KEY = ObjectIdentifier('1.2.3.4.8')

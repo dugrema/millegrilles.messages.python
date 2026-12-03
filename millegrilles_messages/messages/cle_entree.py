@@ -152,7 +152,7 @@ def chiffrer_cle_secrete_v2(
     domaines: List[str],
 ) -> CleEntreeV2:
     """Chiffre un secret de 32 octets vers la cle publique X25519 independante du
-    destinataire (OID 1.2.3.4.6, §7.2). Entree classique (sans pqcPub)."""
+    destinataire (OID 1.2.3.4.7, §7.2). Entree classique (sans pqcPub)."""
     return _chiffrer_cle_secrete_v2_generic(cle_secrete, recipient_x_pub, sender_ed25519_privee, domaines, ALGO_X25519)
 
 
