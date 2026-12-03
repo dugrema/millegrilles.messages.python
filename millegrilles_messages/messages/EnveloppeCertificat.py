@@ -11,7 +11,8 @@ import struct
 import pytz
 import os
 
-from typing import List, Optional, Union
+from dataclasses import dataclass
+from typing import List, Union
 
 import multibase
 import multihash
@@ -24,6 +25,7 @@ from cryptography.x509.extensions import ExtensionNotFound
 from multihash.constants import HASH_CODES
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PublicKey, X25519PrivateKey
+from cryptography.hazmat.primitives.asymmetric.x448 import X448PublicKey, X448PrivateKey
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric import rsa, ed25519
 from nacl.signing import VerifyKey
@@ -32,10 +34,43 @@ from millegrilles_messages.messages import Constantes
 from millegrilles_messages.messages.Hachage import hacher, map_code_to_hashes
 from millegrilles_messages.messages.Ed25519Utils import chiffrer_cle_ed25519
 from millegrilles_messages.messages.cle_entree import CleEntreeV2
-from millegrilles_messages.certificats.Extensions import ENC_X25519_OID
+from millegrilles_messages.certificats.Extensions import ENC_X25519_OID, OID_X_KEY, OID_X_PQC_KEY
 
 BEGIN_CERTIFICATE = '-----BEGIN CERTIFICATE-----'
 END_CERTIFICATE = '-----END CERTIFICATE-----'
+
+# ---- Code algorithmes pour les extensions de certificat ----
+
+# Algorithmes de chiffrage classique (X-Key, OID 1.2.3.4.7)
+ALGO_X25519 = 0x01
+ALGO_X448 = 0x02
+
+# Algorithmes PQC (X-PQC-Key, OID 1.2.3.4.8)
+ALGO_MLKEM_512 = 0x01
+ALGO_MLKEM_768 = 0x02
+ALGO_MLKEM_1024 = 0x03
+
+
+@dataclass
+class CleChiffrementResult:
+    """Resultat de l'extraction d'une cle de chiffrage depuis une extension de certificat.
+
+    Contient l'identifiant de l'algorithme et la cle publique du destinataire.
+    Pour les algorithmes classiques (X25519/X448), `cle_publique` est un objet
+    `cryptography` directement utilisable. Pour PQC, c'est bytes brut.
+    """
+    algo_id: int
+    cle_publique: Union['X25519PublicKey', 'X448PublicKey', bytes]
+
+    @property
+    def est_classique(self) -> bool:
+        """Vrai pour les algorithmes classiques (X25519, X448)."""
+        return self.algo_id in (ALGO_X25519, ALGO_X448)
+
+    @property
+    def est_pqc(self) -> bool:
+        """Vrai pour les algorithmes PQC (ML-KEM)."""
+        return self.algo_id in (ALGO_MLKEM_512, ALGO_MLKEM_768, ALGO_MLKEM_1024)
 
 
 class EnveloppeCertificat:
@@ -397,22 +432,74 @@ class EnveloppeCertificat:
 
         return x25519_public_key
 
-    def get_x25519_public_key_from_cert(self) -> Optional[X25519PublicKey]:
+    def get_encryption_public_key_from_cert(self) -> CleChiffrementResult:
         """
-        Get the independent X25519 public key from the certificate extension (v2 dual-key).
-        Returns None for legacy certificates (without the extension).
-        Format : [version: 1 byte][x25519_public: 32 bytes]
+        Extraire la cle publique de chiffrage classique depuis l'extension X-Key
+        (OID 1.2.3.4.7).
+
+        Format de la valeur : [algo: 1 byte][public_key: variable]
+        - 0x01 = X25519 (32 bytes de cle)
+        - 0x02 = X448 (56 bytes de cle)
+
+        Cette methode est obligatoire pour les certificats V2.
+        Lance ValueError si l'extension est absente ou invalide.
         """
         try:
-            ext = self.certificat.extensions.get_extension_for_oid(ENC_X25519_OID)
+            ext = self.certificat.extensions.get_extension_for_oid(OID_X_KEY)
             value = ext.value.value
-            # Format : [version: 1 byte][x25519_public: 32 bytes]
-            if len(value) == 33 and value[0] == 1:
-                x25519_pub_bytes = value[1:]
-                return X25519PublicKey.from_public_bytes(x25519_pub_bytes)
+
+            if len(value) < 2:
+                raise ValueError("Valeur extension X-Key trop courte")
+
+            algo_id = value[0]
+            cle_pub_bytes = value[1:]
+
+            if algo_id == ALGO_X25519:
+                cle_obj = X25519PublicKey.from_public_bytes(cle_pub_bytes)
+            elif algo_id == ALGO_X448:
+                cle_obj = X448PublicKey.from_public_bytes(cle_pub_bytes)
+            else:
+                raise ValueError(f"Algorithme de chiffrage non supporte: 0x{algo_id:02x}")
+
+            return CleChiffrementResult(algo_id=algo_id, cle_publique=cle_obj)
+
         except ExtensionNotFound:
-            pass
-        return None
+            raise ValueError(
+                "Le certificat n'a pas d'extension de cle X-Key (OID 1.2.3.4.7). "
+                "Les certificats V2 doivent porter cette extension obligatoire."
+            )
+
+    def get_encryption_pqc_public_key_from_cert(self) -> Optional[CleChiffrementResult]:
+        """
+        Extraire la cle publique PQC de chiffrage depuis l'extension X-PQC-Key
+        (OID 1.2.3.4.8). Retourne None si l'extension est absente (certificat sans
+        composante quantique).
+
+        Format de la valeur : [algo: 1 byte][public_key: variable]
+        - 0x01 = ML-KEM-512 (800 bytes de cle)
+        - 0x02 = ML-KEM-768 (1184 bytes de cle)
+        - 0x03 = ML-KEM-1024 (1568 bytes de cle)
+        """
+        try:
+            ext = self.certificat.extensions.get_extension_for_oid(OID_X_PQC_KEY)
+            value = ext.value.value
+
+            if len(value) < 2:
+                return None
+
+            algo_id = value[0]
+            cle_pub_bytes = value[1:]
+
+            if algo_id not in (ALGO_MLKEM_512, ALGO_MLKEM_768, ALGO_MLKEM_1024):
+                return None
+
+            return CleChiffrementResult(algo_id=algo_id, cle_publique=cle_pub_bytes)
+
+        except ExtensionNotFound:
+            return None
+
+    # Alias de compatibilite avec l'ancien nom (renommee pour genericite)
+    get_x25519_public_key_from_cert = get_encryption_public_key_from_cert
 
     def chiffrage_asymmetrique(self, cle_secrete):
         cle_asym = chiffrer_cle_ed25519(self, cle_secrete)
@@ -421,18 +508,20 @@ class EnveloppeCertificat:
 
     def chiffrage_asymmetrique_v2(self, cle_secrete: bytes, sender_ed25519_privee: Ed25519PrivateKey, domaines: List[str]) -> CleEntreeV2:
         """
-        Chiffrer avec le format canonique V2 (cle X25519 independante, entree JSON a plat).
+        Chiffrer avec le format canonique V2 (cle de chiffrage independante, entree JSON a plat).
 
         Retourne un dictionnaire `CleEntreeV2` (docs/pqc_design.md §4).
         """
-        recipient_x25519_pub = self.get_x25519_public_key_from_cert()
-        if recipient_x25519_pub is None:
+        try:
+            result = self.get_encryption_public_key_from_cert()
+            recipient_x_pub = result.cle_publique
+        except ValueError:
             raise ValueError(
-                "Le certificat destinataire n'a pas d'extension de cle X25519 independante. "
+                "Le certificat destinataire n'a pas d'extension de cle de chiffrage (OID 1.2.3.4.7). "
                 "Utilisez chiffrage_asymmetrique() pour les certificats legaux."
             )
         from millegrilles_messages.messages.cle_entree import chiffrer_cle_secrete_v2
-        return chiffrer_cle_secrete_v2(cle_secrete, recipient_x25519_pub, sender_ed25519_privee, domaines)
+        return chiffrer_cle_secrete_v2(cle_secrete, recipient_x_pub, sender_ed25519_privee, domaines)
 
     def is_rsa(self):
         public_key = self.__certificat.public_key()

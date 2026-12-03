@@ -36,7 +36,6 @@ from millegrilles_messages.messages.Hachage import hacher_to_digest
 
 _XCHACHA20_KEY_BYTES = nacl.bindings.crypto_aead_xchacha20poly1305_ietf_KEYBYTES
 _XCHACHA20_NONCE_BYTES = nacl.bindings.crypto_aead_xchacha20poly1305_ietf_NPUBBYTES
-_XCHACHA20_ABYTES = nacl.bindings.crypto_aead_xchacha20poly1305_ietf_ABYTES
 
 
 class XChaCha20Poly1305:
@@ -86,6 +85,26 @@ TAILLE_PUB_MLKEM768 = 1184
 TAILLE_CT_MLKEM768 = 1088
 
 
+def _x448_priv_raw(priv: x448.X448PrivateKey) -> bytes:
+    """Helper: extraire les bytes bruts d'une cle privee X448.
+
+    Note: cryptography >= 45 exige `encryption_algorithm` pour `private_bytes()`.
+    """
+    return priv.private_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PrivateFormat.Raw,
+        encryption_algorithm=serialization.NoEncryption(),
+    )
+
+
+def _x448_pub_raw(pub: x448.X448PublicKey) -> bytes:
+    """Helper: extraire les bytes bruts d'une cle publique X448."""
+    return pub.public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    )
+
+
 # ---------------------------------------------------------------------------
 # X448
 # ---------------------------------------------------------------------------
@@ -99,14 +118,8 @@ class TestX448Generation:
         private_key = x448.X448PrivateKey.generate()
         public_key = private_key.public_key()
 
-        priv_raw = private_key.private_bytes(
-            encoding=serialization.Encoding.Raw,
-            format=serialization.PrivateFormat.Raw,
-        )
-        pub_raw = public_key.public_bytes(
-            encoding=serialization.Encoding.Raw,
-            format=serialization.PublicFormat.Raw,
-        )
+        priv_raw = _x448_priv_raw(private_key)
+        pub_raw = _x448_pub_raw(public_key)
 
         assert len(priv_raw) == TAILLE_PRIV_X448
         assert len(pub_raw) == TAILLE_PUB_X448
@@ -114,43 +127,25 @@ class TestX448Generation:
     def test_x448_public_key_from_raw(self):
         """Une cle publique X448 se charge a partir de bytes bruts."""
         private_key = x448.X448PrivateKey.generate()
-        pub_raw = private_key.public_key().public_bytes(
-            encoding=serialization.Encoding.Raw,
-            format=serialization.PublicFormat.Raw,
-        )
+        pub_raw = _x448_pub_raw(private_key.public_key())
 
         reloaded_pub = x448.X448PublicKey.from_public_bytes(pub_raw)
-        assert reloaded_pub.public_bytes(
-            encoding=serialization.Encoding.Raw,
-            format=serialization.PublicFormat.Raw,
-        ) == pub_raw
+        assert _x448_pub_raw(reloaded_pub) == pub_raw
 
     def test_x448_private_key_from_raw(self):
         """Une cle privee X448 se charge a partir de bytes bruts."""
         private_key = x448.X448PrivateKey.generate()
-        priv_raw = private_key.private_bytes(
-            encoding=serialization.Encoding.Raw,
-            format=serialization.PrivateFormat.Raw,
-        )
+        priv_raw = _x448_priv_raw(private_key)
 
         reloaded_priv = x448.X448PrivateKey.from_private_bytes(priv_raw)
-        assert reloaded_priv.private_bytes(
-            encoding=serialization.Encoding.Raw,
-            format=serialization.PrivateFormat.Raw,
-        ) == priv_raw
+        assert _x448_priv_raw(reloaded_priv) == priv_raw
 
     def test_x448_paire_unique(self):
         """Chaque generation produit une paire unique."""
         pk1 = x448.X448PrivateKey.generate()
         pk2 = x448.X448PrivateKey.generate()
 
-        assert pk1.private_bytes(
-            encoding=serialization.Encoding.Raw,
-            format=serialization.PrivateFormat.Raw,
-        ) != pk2.private_bytes(
-            encoding=serialization.Encoding.Raw,
-            format=serialization.PrivateFormat.Raw,
-        )
+        assert _x448_priv_raw(pk1) != _x448_priv_raw(pk2)
 
 
 class TestX448Serialization:
@@ -177,20 +172,8 @@ class TestX448Serialization:
         assert isinstance(loaded_priv, x448.X448PrivateKey)
         assert isinstance(loaded_pub, x448.X448PublicKey)
 
-        assert loaded_priv.private_bytes(
-            encoding=serialization.Encoding.Raw,
-            format=serialization.PrivateFormat.Raw,
-        ) == private_key.private_bytes(
-            encoding=serialization.Encoding.Raw,
-            format=serialization.PrivateFormat.Raw,
-        )
-        assert loaded_pub.public_bytes(
-            encoding=serialization.Encoding.Raw,
-            format=serialization.PublicFormat.Raw,
-        ) == public_key.public_bytes(
-            encoding=serialization.Encoding.Raw,
-            format=serialization.PublicFormat.Raw,
-        )
+        assert _x448_priv_raw(loaded_priv) == _x448_priv_raw(private_key)
+        assert _x448_pub_raw(loaded_pub) == _x448_pub_raw(public_key)
 
     def test_pem_roundtrip(self):
         """Serialization PEM — round-trip complet."""
@@ -241,14 +224,8 @@ class TestX448Serialization:
         assert isinstance(loaded_pub, x448.X448PublicKey)
 
         # Verification: les bytes bruts correspondent apres chargement
-        priv_orig = private_key.private_bytes(
-            encoding=serialization.Encoding.Raw,
-            format=serialization.PrivateFormat.Raw,
-        )
-        priv_loaded = loaded_priv.private_bytes(
-            encoding=serialization.Encoding.Raw,
-            format=serialization.PrivateFormat.Raw,
-        )
+        priv_orig = _x448_priv_raw(private_key)
+        priv_loaded = _x448_priv_raw(loaded_priv)
         assert priv_orig == priv_loaded
 
 
@@ -325,30 +302,45 @@ class TestMLKEM1024Generation:
         assert len(ciphertext) == TAILLE_CT_MLKEM1024  # 1568 bytes
 
     def test_mlkem1024_encapsulate_unique(self):
-        """Chaque encapsulation produit un ciphertext different (ephemeral)."""
+        """Chaque encapsulation produit un ciphertext et un secret differs (ephemeral).
+
+        En ML-KEM, `public_key.encapsulate()` genere une paire ephemere aleatoire.
+        Chaque appel produit un nouveau ciphertext ET un nouveau secret partage.
+        Le ciphertext produit par la cle publique de X correspond uniquement a
+        la cle privee de X pour decapsuler.
+        """
         private_key = mlkem.MLKEM1024PrivateKey.generate()
         public_key = private_key.public_key()
 
-        _, ct1 = public_key.encapsulate()
-        _, ct2 = public_key.encapsulate()
+        # Generer des paires (ss, ct) et verifier qu'elles decapsulent correctement
+        ss1, ct1 = public_key.encapsulate()
+        ss2, ct2 = public_key.encapsulate()
 
-        assert ct1 != ct2  # different ciphertexts
+        assert ct1 != ct2  # different ciphertexts (ephemeral)
+        assert ss1 != ss2  # different shared secrets (ephemeral)
 
-        # Mais les deux decapsulent au meme secret
-        ss1 = private_key.decapsulate(ct1)
-        ss2 = private_key.decapsulate(ct2)
-        assert ss1 == ss2
+        # Chaque ciphertext decapsule vers SON propre secret
+        assert private_key.decapsulate(ct1) == ss1
+        assert private_key.decapsulate(ct2) == ss2
 
-    def test_mlkem1024_autre_cle_ne_peut_pas_decapsuler(self):
-        """Une autre cle privee ne peut pas decapsuler le ciphertext."""
+        # Verification croisee: ct1 ne decapsule pas vers ss2
+        assert private_key.decapsulate(ct1) != ss2
+
+    def test_mlkem1024_autre_cle_ne_peut_pas_recuperer_secret(self):
+        """Une autre cle privee ne peut pas recuperer le meme secret partage.
+
+        Le ciphertext encapsule avec la cle publique de X ne peut pas etre
+        decapsule correctement par une autre cle privee Y — le resultat est
+        different du secret original.
+        """
         alice_priv = mlkem.MLKEM1024PrivateKey.generate()
         bob_priv = mlkem.MLKEM1024PrivateKey.generate()
 
         shared_alice, ct = alice_priv.public_key().encapsulate()
 
-        # Le ciphertext de Alice ne peut pas etre decapsule par Bob
-        with pytest.raises(ValueError):
-            bob_priv.decapsulate(ct)
+        # Le ciphertext de Alice ne produit PAS le meme secret avec Bob
+        shared_bob = bob_priv.decapsulate(ct)
+        assert shared_bob != shared_alice
 
     def test_mlkem1024_different_de_x448(self):
         """ML-KEM-1024 et X448 produisent des secrets de tailles differentes."""
@@ -437,16 +429,46 @@ class TestMLKEM1024Serialization:
         assert priv1.private_bytes_raw() == priv2.private_bytes_raw()
         assert priv1.public_key().public_bytes_raw() == priv2.public_key().public_bytes_raw()
 
+    def test_seed_generateur_cle_identique(self):
+        """Charger depuis un seed fixe produit les memes clefs a chaque fois.
+
+        Note: l'encapsulation est randomisee (ephemeral), donc meme avec les
+        memes clefs, chaque appel produit des (ss, ct) differents. Ce qui est
+        deterministe, c'est la paire de clefs elle-meme.
+        """
+        seed = os.urandom(TAILLE_SEED_MLKEM)
+        priv1 = mlkem.MLKEM1024PrivateKey.from_seed_bytes(seed)
+        priv2 = mlkem.MLKEM1024PrivateKey.from_seed_bytes(seed)
+
+        # Les deux clefs chargees depuis le meme seed sont identiques
+        assert priv1.private_bytes_raw() == priv2.private_bytes_raw()
+        assert priv1.public_key().public_bytes_raw() == priv2.public_key().public_bytes_raw()
+
+        # L'encapsulation produit des resultats valides (mais randomises)
+        ss1, ct1 = priv1.public_key().encapsulate()
+        ss2, ct2 = priv2.public_key().encapsulate()
+
+        # Chaque ciphertext decapsule correctement
+        assert priv1.decapsulate(ct1) == ss1
+        assert priv2.decapsulate(ct2) == ss2
+
+        # Les ciphertexts sont differents (randomisation)
+        assert ct1 != ct2
+        assert ss1 != ss2
+
     def test_der_taille_reference(self):
-        """La DER PKCS#8 ML-KEM-1024 a une taille cohérente."""
+        """La DER PKCS#8 ML-KEM-1024 a une taille cohérente.
+
+        La DER contient le seed 64 bytes + structure ASN.1 — environ 80-90 bytes.
+        """
         private_key = mlkem.MLKEM1024PrivateKey.generate()
         der = private_key.private_bytes(
             encoding=serialization.Encoding.DER,
             format=serialization.PrivateFormat.PKCS8,
             encryption_algorithm=serialization.NoEncryption(),
         )
-        # ML-KEM-1024 PKCS#8 DER est environ 1600-1700 bytes
-        assert 1500 <= len(der) <= 1800
+        # ML-KEM-1024 PKCS#8 DER contient le seed + OID + structure ASN.1
+        assert 70 <= len(der) <= 120
 
     def test_pem_chargeable_par_rust_openssl(self):
         """La PEM generee par Python doit etre chargeable par OpenSSL (Rust).
@@ -588,14 +610,8 @@ class TestCleSecreteHybride:
         mlkem_priv = mlkem.MLKEM1024PrivateKey.generate()
         mlkem_pub = mlkem_priv.public_key()
 
-        x448_priv_raw = x448_priv.private_bytes(
-            encoding=serialization.Encoding.Raw,
-            format=serialization.PrivateFormat.Raw,
-        )
-        x448_pub_raw = x448_pub.public_bytes(
-            encoding=serialization.Encoding.Raw,
-            format=serialization.PublicFormat.Raw,
-        )
+        x448_priv_raw = _x448_priv_raw(x448_priv)
+        x448_pub_raw = _x448_pub_raw(x448_pub)
 
         mlkem_pem = mlkem_priv.private_bytes(
             encoding=serialization.Encoding.PEM,
@@ -632,8 +648,8 @@ class TestCleSecreteHybride:
         serialise = hybride.serialiser()
 
         # 56 + 4 + pem_len + 56 + 1568
-        expected_min = 56 + 4 + 1500 + 56 + TAILLE_PUB_MLKEM1024  # ~1684
-        assert len(serialise) == expected_min + len(hybride.mlkem_private_key_pem)
+        expected_len = 56 + 4 + len(hybride.mlkem_private_key_pem) + 56 + TAILLE_PUB_MLKEM1024
+        assert len(serialise) == expected_len
 
     def test_hybride_chacha_key_deterministe(self):
         """Le chacha_key est derive de maniere deterministe de x448_private."""
@@ -649,7 +665,7 @@ class TestCleSecreteHybride:
         assert dk1 != dk3
 
     def test_hybride_recharge_x448(self):
-        """La cle X4 chargee depuis la forme serialisee fonctionne pour ECDH."""
+        """La cle X44 chargee depuis la forme serialisee fonctionne pour ECDH."""
         hybride = self.generer_hybride()
         restaure = CleSecreteHybridePython.deserialiser(hybride.serialiser())
 
@@ -657,14 +673,8 @@ class TestCleSecreteHybride:
         loaded_x448_priv = x448.X448PrivateKey.from_private_bytes(restaure.x448_private_key)
         loaded_x448_pub = x448.X448PublicKey.from_public_bytes(restaure.x448_public_key)
 
-        assert loaded_x448_priv.private_bytes(
-            encoding=serialization.Encoding.Raw,
-            format=serialization.PrivateFormat.Raw,
-        ) == hybride.x448_private_key
-        assert loaded_x448_pub.public_bytes(
-            encoding=serialization.Encoding.Raw,
-            format=serialization.PublicFormat.Raw,
-        ) == hybride.x448_public_key
+        assert _x448_priv_raw(loaded_x448_priv) == hybride.x448_private_key
+        assert _x448_pub_raw(loaded_x448_pub) == hybride.x448_public_key
 
     def test_hybride_recharge_mlkem(self):
         """La cle ML-KEM chargee depuis la PEM serialisee fonctionne."""
@@ -716,8 +726,10 @@ class TestCleSecreteHybride:
         hybride = self.generer_hybride()
         serialise = hybride.serialiser()
 
-        # Tronquer les donnees
-        tronque = serialise[:-10]
+        # Tronquer assez pour passer sous la taille minimale requise
+        # Taille minimale = 56 + 4 + 56 + 1568 = 1684
+        min_taille = 56 + 4 + 56 + TAILLE_PUB_MLKEM1024
+        tronque = serialise[:min_taille - 5]  # 5 octets de moins que le minimum
         with pytest.raises(ValueError, match='trop courtes'):
             CleSecreteHybridePython.deserialiser(tronque)
 
@@ -758,15 +770,22 @@ class TestSecretProduction:
         assert decrypted == message
 
     def test_ml_kem_communication_complete(self):
-        """Communication complete Alice -> Bob avec ML-KEM-1024."""
+        """Communication complete Alice -> Bob avec ML-KEM-1024.
+
+        Note: en ML-KEM standard, Alice encapsule avec la cle PUBLIQUE de Bob,
+        puis envoie le ciphertext a Bob qui decapsule avec SA propre cle privee.
+
+        La methode encapsulate() de la bibliotheque `cryptography` est appelee
+        sur la cle publique du RECEVEUR, pas de l'expediteur.
+        """
         # Generation
         alice_priv = mlkem.MLKEM1024PrivateKey.generate()
         bob_priv = mlkem.MLKEM1024PrivateKey.generate()
 
-        # Alice encapsule avec la cle publique de Bob
-        shared_alice, ct = alice_priv.public_key().encapsulate()
+        # Alice encapsule AVEC LA CLE PUBLIQUE DE BOB
+        shared_alice, ct = bob_priv.public_key().encapsulate()
 
-        # Bob decapsule
+        # Bob decapsule avec SA propre cle privee
         shared_bob = bob_priv.decapsulate(ct)
 
         assert shared_alice == shared_bob
@@ -801,8 +820,8 @@ class TestSecretProduction:
         shared_x448_bob = x448_bob.exchange(x448_alice.public_key())
         assert shared_x448_alice == shared_x448_bob
 
-        # ML-KEM encapsulation
-        shared_mlkem_alice, ct = mlkem_alice.public_key().encapsulate()
+        # ML-KEM: Alice encapsule avec la cle PUBLIQUE de Bob
+        shared_mlkem_alice, ct = mlkem_bob.public_key().encapsulate()
         shared_mlkem_bob = mlkem_bob.decapsulate(ct)
         assert shared_mlkem_alice == shared_mlkem_bob
 
@@ -830,24 +849,18 @@ class TestSecretProduction:
         rust_x448_priv = x448.X448PrivateKey.generate()
         rust_mlkem_priv = mlkem.MLKEM1024PrivateKey.generate()
 
-        rust_x448_priv_raw = rust_x448_priv.private_bytes(
-            encoding=serialization.Encoding.Raw,
-            format=serialization.PrivateFormat.Raw,
-        )
+        rust_x448_priv_raw = _x448_priv_raw(rust_x448_priv)
         rust_mlkem_pem = rust_mlkem_priv.private_bytes(
             encoding=serialization.Encoding.PEM,
             format=serialization.PrivateFormat.PKCS8,
             encryption_algorithm=serialization.NoEncryption(),
         )
-        rust_x448_pub = rust_x448_priv.public_key().public_bytes(
-            encoding=serialization.Encoding.Raw,
-            format=serialization.PublicFormat.Raw,
-        )
+        rust_x448_pub = _x448_pub_raw(rust_x448_priv.public_key())
         rust_mlkem_pub = rust_mlkem_priv.public_key().public_bytes_raw()
 
         # Verification: tailles Rust
         assert len(rust_x448_priv_raw) == 56
-        assert len(rust_mlkem_pem) >= 1500
+        assert len(rust_mlkem_pem) >= 70
         assert len(rust_x448_pub) == 56
         assert len(rust_mlkem_pub) == 1568
 

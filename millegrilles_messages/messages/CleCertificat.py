@@ -129,25 +129,29 @@ class CleCertificat:
         signature Ed25519 de `blake2s-256("mg-key-" || json(domaines) || ephPub)`, liee aux
         domaines (non-repudiation, §4.4). L'emetteur est la cle Ed25519 de ce certificat.
         """
-        # Require independent X25519 key — certificate must be re-issued with X25519 extension.
+        # Require independent encryption key — certificate must be re-issued with X extension.
         # This blocks v2 encryption for legacy certificates that don't have an independent key.
         if self.__cle_x25519_privee is None:
             raise ValueError(
-                "Chiffrage v2 bloque : le certificat emetteur n'a pas de cle X25519 independante. "
-                "Le certificat doit etre re-emet avec l'extension de cle X25519 (1.2.3.4.7). "
+                "Chiffrage v2 bloque : le certificat emetteur n'a pas de cle de chiffrage independante. "
+                "Le certificat doit etre re-emis avec l'extension de cle de chiffrage (1.2.3.4.7). "
                 "Les anciens certificats ne peuvent pas utiliser le chiffrage v2."
             )
 
-        recipient_x25519_pub = self.__enveloppe.get_x25519_public_key_from_cert()
-        if recipient_x25519_pub is None:
+        # Obtenir la cle publique de chiffrage du destinataire depuis le certificat.
+        # Cette methode lance ValueError si l'extension est absente (certificat non V2).
+        try:
+            result = self.__enveloppe.get_encryption_public_key_from_cert()
+            recipient_x_pub = result.cle_publique  # X25519PublicKey ou X448PublicKey
+        except ValueError:
             raise ValueError(
-                "Le certificat destinataire n'a pas d'extension de cle X25519 independante. "
+                "Le certificat destinataire n'a pas d'extension de cle de chiffrage. "
                 "Utilisez chiffrage_asymmetrique() pour les certificats legaux."
             )
 
         # L'emetteur signe avec sa propre cle privee Ed25519 (cle du certificat).
         return chiffrer_cle_secrete_v2(
-            cle_secrete, recipient_x25519_pub, self.__private_key, domaines
+            cle_secrete, recipient_x_pub, self.__private_key, domaines
         )
 
     def dechiffrage_asymmetrique(self, cle_chiffree: Union[bytes, str]):
