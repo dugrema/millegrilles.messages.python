@@ -214,11 +214,14 @@ class DecipherMgs4:
     @staticmethod
     def from_info(clecert, info_dechiffrage: dict):
 
-        # Dechiffrer cle
-        try:
+        # Dechiffrer cle — prefer fingerprint-specific key, fall back to generic 'cle'
+        fingerprint = clecert.enveloppe.fingerprint
+        if fingerprint in info_dechiffrage.get('cles', {}):
+            cle_chiffree = info_dechiffrage['cles'][fingerprint]
+        elif 'cle' in info_dechiffrage:
             cle_chiffree = info_dechiffrage['cle']
-        except KeyError:
-            cle_chiffree = info_dechiffrage['cles'][clecert.enveloppe.fingerprint]
+        else:
+            raise KeyError("No encrypted key found for fingerprint %s or generic 'cle'" % fingerprint)
 
         cle_secrete = clecert.dechiffrage_asymmetrique(cle_chiffree)
 

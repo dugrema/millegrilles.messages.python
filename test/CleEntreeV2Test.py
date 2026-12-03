@@ -6,6 +6,7 @@ Les vecteurs deterministes sont generes depuis la source de verite Rust
 par octet.
 """
 import binascii
+import pytest
 
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
 from cryptography.hazmat.primitives.asymmetric.x448 import X448PrivateKey, X448PublicKey
@@ -37,6 +38,9 @@ def _hex(b: bytes) -> str:
     return binascii.hexlify(b).decode('ascii')
 
 
+# ---- Rust vector comparisons ----
+
+
 def test_construire_input_signe_parcite_rust():
     assert _hex(construire_input_signe(DOMAINES, EPH_PUB)) == SIGNED_INPUT
 
@@ -65,8 +69,10 @@ def test_calculer_backup_key_id_parcite_rust():
 
 def test_verifier_keyid_accepte_keyid_rust():
     pub = Ed25519PrivateKey.from_private_bytes(SEED).public_key()
-    # Ne doit pas lever d'exception.
-    verifier_keyid(pub, KEYID_B64URL, DOMAINES, EPH_PUB)
+    verifier_keyid(pub, KEYID_B64URL, DOMAINES, EPH_PUB)  # no exception
+
+
+# ---- Classical X25519 tests ----
 
 
 def test_round_trip_classique():
@@ -79,7 +85,7 @@ def test_round_trip_classique():
     assert entry['ephAlgo'] == 'x25519'
     assert 'pqcPub' not in entry
     assert not est_hybride(entry)
-    assert len(entry['keyId']) == 86  # 64 octets base64url sans remplissage
+    assert len(entry['keyId']) == 86
 
     dec = dechiffrer_cle_secrete_v2(entry, recipient, sender.public_key())
     assert dec == cle
@@ -92,11 +98,9 @@ def test_manipulation_domaines_casse_signature():
 
     entry = chiffrer_cle_secrete_v2(cle, recipient.public_key(), sender, DOMAINES)
     entry['domaines'] = ['domaine2']
-    try:
+    with pytest.raises(ValueError) as exc_info:
         dechiffrer_cle_secrete_v2(entry, recipient, sender.public_key())
-        assert False, "devrait lever"
-    except ValueError as e:
-        assert 'signature keyId invalide' in str(e)
+    assert 'signature keyId invalide' in str(exc_info.value)
 
 
 def test_manipulation_ephpub_casse_signature():
@@ -106,11 +110,9 @@ def test_manipulation_ephpub_casse_signature():
 
     entry = chiffrer_cle_secrete_v2(cle, recipient.public_key(), sender, DOMAINES)
     entry['ephPub'] = b64url_encode(bytes(32))
-    try:
+    with pytest.raises(ValueError) as exc_info:
         dechiffrer_cle_secrete_v2(entry, recipient, sender.public_key())
-        assert False, "devrait lever"
-    except ValueError as e:
-        assert 'signature keyId invalide' in str(e)
+    assert 'signature keyId invalide' in str(exc_info.value)
 
 
 def test_mauvais_emetteur_rejete():
@@ -120,11 +122,9 @@ def test_mauvais_emetteur_rejete():
     cle = bytes(32)
 
     entry = chiffrer_cle_secrete_v2(cle, recipient.public_key(), sender, DOMAINES)
-    try:
+    with pytest.raises(ValueError) as exc_info:
         dechiffrer_cle_secrete_v2(entry, recipient, autre.public_key())
-        assert False, "devrait lever"
-    except ValueError as e:
-        assert 'signature keyId invalide' in str(e)
+    assert 'signature keyId invalide' in str(exc_info.value)
 
 
 def test_json_wire_sans_pqc_round_trip():
@@ -141,6 +141,9 @@ def test_json_wire_sans_pqc_round_trip():
     assert dec == cle
 
 
+# ---- X448 tests ----
+
+
 def test_round_trip_x448():
     """X448 classical round-trip — matches Rust ephAlgo='x448' path."""
     sender = Ed25519PrivateKey.generate()
@@ -150,7 +153,7 @@ def test_round_trip_x448():
     entry = chiffrer_cle_secrete_v2_x448(cle, recipient.public_key(), sender, DOMAINES)
     assert entry['version'] == CLE_ENTREE_VERSION
     assert entry['ephAlgo'] == 'x448'
-    # ephPub is the ephemeral key (56 bytes raw → 76 chars base64url no-pad)
+
     eph_pub_bytes = b64url_decode(entry['ephPub'])
     assert len(eph_pub_bytes) == 56
     assert 'pqcPub' not in entry
@@ -167,11 +170,9 @@ def test_x448_tampering_domaines_casse_signature():
 
     entry = chiffrer_cle_secrete_v2_x448(cle, recipient.public_key(), sender, DOMAINES)
     entry['domaines'] = ['domaine2']
-    try:
+    with pytest.raises(ValueError) as exc_info:
         dechiffrer_cle_secrete_v2_x448(entry, recipient, sender.public_key())
-        assert False, "devrait lever"
-    except ValueError as e:
-        assert 'signature keyId invalide' in str(e)
+    assert 'signature keyId invalide' in str(exc_info.value)
 
 
 def test_x448_wrong_curve_rejete():
@@ -182,11 +183,9 @@ def test_x448_wrong_curve_rejete():
     cle = bytes(32)
 
     entry = chiffrer_cle_secrete_v2_x448(cle, recipient_x448.public_key(), sender, DOMAINES)
-    try:
+    with pytest.raises(ValueError) as exc_info:
         dechiffrer_cle_secrete_v2(entry, recipient_x25519, sender.public_key())
-        assert False, "devrait lever — algorithme ne correspond pas"
-    except ValueError as e:
-        assert 'ne correspond pas' in str(e)
+    assert 'ne correspond pas' in str(exc_info.value)
 
 
 def test_mauvais_emetteur_rejete_x448():
@@ -196,19 +195,6 @@ def test_mauvais_emetteur_rejete_x448():
     cle = bytes(32)
 
     entry = chiffrer_cle_secrete_v2_x448(cle, recipient.public_key(), sender, DOMAINES)
-    try:
+    with pytest.raises(ValueError) as exc_info:
         dechiffrer_cle_secrete_v2_x448(entry, recipient, autre.public_key())
-        assert False, "devrait lever"
-    except ValueError as e:
-        assert 'signature keyId invalide' in str(e)
-
-
-if __name__ == '__main__':
-    tests = [v for k, v in sorted(globals().items()) if k.startswith('test_')]
-    for t in tests:
-        t()
-        print(f"OK {t.__name__}")
-    print(f"\n{len(tests)} tests passes")
-else:
-    # pytest discovery — make sure all test functions are visible
-    pass
+    assert 'signature keyId invalide' in str(exc_info.value)

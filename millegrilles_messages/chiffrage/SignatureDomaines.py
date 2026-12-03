@@ -65,10 +65,8 @@ class SignatureDomaines:
         # Encoder en base58btc
         hachage_str = multibase.encode('base58btc', hachage_domaines).decode('utf-8')
 
-        if hachage_domaines[0] == 0x0:
-            # Hack - en Rust et Javascript, multibase base58btc insere la valeur '1' pour
-            # un hachage qui commence par 0x0.
-            hachage_str = 'z1' + hachage_str[1:]
+        # Note: py-multibase >=2.1.0 handles leading 0x0 bytes in base58btc natively
+        # by encoding them as the '1' character, so the old manual hack is no longer needed.
 
         return hachage_str
 
