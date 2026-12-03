@@ -1,0 +1,7 @@
+[tool.pytest.ini_options]
+testpaths = ["test"]
+python_files = ["*Test.py"]
+python_functions = ["test_*"]
+asyncio_mode = "auto"
+log_cli = true
+log_cli_level = "INFO"
