@@ -1,7 +1,7 @@
 from setuptools import setup, find_packages
 from os import environ
 
-__VERSION__ = environ.get("VBUILD") or "2024.0.0"
+__VERSION__ = environ.get("VBUILD") or "2026.0.0"
 
 
 def parse_requirements(filename):
