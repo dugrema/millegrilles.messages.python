@@ -366,8 +366,14 @@ def _load_ssl_context(configuration: MilleGrillesBusConfiguration) -> ssl.SSLCon
     return ssl_context
 
 def load_certificates(key_path: str, cert_path: str, ca_path: str, xkey_path=None) -> (CleCertificat, EnveloppeCertificat):
-    # Cle X25519 separee (V2) — resolution explicite puis conventions de nommage
+    # Cle X25519 separee (V2) — resolution explicite puis conventions de nommage.
+    # X-Key obligatoire (aligne sur MilleGrillesBusConfiguration — V1 dual-use
+    # desactive): echec franc si absent, meme au reload HUP.
     path_x25519_key = resoudre_chemin_x25519(key_path, xkey_path)
+    if path_x25519_key is None:
+        raise FileNotFoundError(
+            "XKey file not found — cle X25519 separee obligatoire (XKEY_PATH explicite "
+            "ou <nom>.xkey.pem a cote du fichier de cle)")
     clecert = CleCertificat.from_files(key_path, cert_path, path_x25519_key=path_x25519_key)
     clecert.cle_correspondent()  # Ensures the cert/key match
     ca = EnveloppeCertificat.from_file(ca_path)

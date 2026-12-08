@@ -59,15 +59,17 @@ def algo_nom_vers_longueur(algo: str) -> int:
 
 
 class CleEntreeV2(TypedDict, total=False):
-    keyId: str
-    version: int
-    domaines: List[str]
-    encPub: str   # base64url cle publique ephemere (32B X25519, 56B X448)
-    encAlgo: str  # "x25519" | "x448"
-    nonce: str    # base64url 12-byte ChaCha20-Poly1305 nonce (random, CSPRNG, D-004)
+    # Champs en ordre alphabetique — aligne sur la declaration serde Rust
+    # CleEntreeV2 (validation JSON du message; cf. docs/issues.md Issue 1).
     ct: str       # base64url ciphertext + tag
-    pqcEncPub: Optional[str]   # hybride seulement: base64url ML-KEM ciphertext
+    domaines: List[str]
+    encAlgo: str  # "x25519" | "x448"
+    encPub: str   # base64url cle publique ephemere (32B X25519, 56B X448)
+    keyId: str
+    nonce: str    # base64url 12-byte ChaCha20-Poly1305 nonce (random, CSPRNG, D-004)
     pqcEncAlgo: Optional[str]  # hybride seulement: "mlkem-512" | "mlkem-768" | "mlkem-1024"
+    pqcEncPub: Optional[str]   # hybride seulement: base64url ML-KEM ciphertext
+    version: int
 
 
 # ---------------------------------------------------------------------------
@@ -203,15 +205,18 @@ def _chiffrer_cle_secrete_v2_generic(
     nonce = os.urandom(TAILLE_NONCE)  # Random nonce (D-004)
     ct = ChaCha20Poly1305(chacha_key).encrypt(nonce, cle_secrete, None)
 
-    # 7. Dictionnaire d'entree — noms de champs alignes sur la serialisation serde Rust.
+    # 7. Dictionnaire d'entree — champs en ordre alphabetique (aligne sur la
+    # declaration serde Rust CleEntreeV2 — requis pour la validation JSON du
+    # message; le digest trie deja les cles, ici alignment visuel + fil
+    # octet-pour-octet identique au serde).
     return {
-        "keyId": b64url_encode(keyid),
-        "version": CLE_ENTREE_VERSION,
-        "domaines": list(domaines),
-        "encPub": b64url_encode(eph_pub_raw),
-        "encAlgo": algo,
-        "nonce": b64url_encode(nonce),
         "ct": b64url_encode(ct),
+        "domaines": list(domaines),
+        "encAlgo": algo,
+        "encPub": b64url_encode(eph_pub_raw),
+        "keyId": b64url_encode(keyid),
+        "nonce": b64url_encode(nonce),
+        "version": CLE_ENTREE_VERSION,
     }
 
 

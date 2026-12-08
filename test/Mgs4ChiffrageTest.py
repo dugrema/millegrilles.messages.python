@@ -3,9 +3,15 @@ Test MGS4 encryption/decryption using programmatically generated test certificat
 
 Generates a root CA and an instance certificate in-memory using the library's
 certificate generation utilities (no external certificate files needed).
+
+NB: les certificats generes ici n'ont PAS d'extension X-Key — ces tests exercent
+le chemin legacy V1 (wrap Ed->X), conserve mais desactive par defaut
+(ChiffrageUtils.V1_DUAL_USE_ACTIVE=False, aligne Rust chiffrer_cles_v2 a94b9c6).
+Le fixture autouse ci-dessous reactive le flag pour eux.
 """
 import pytest
 
+from millegrilles_messages.chiffrage import ChiffrageUtils
 from millegrilles_messages.chiffrage.Mgs4 import CipherMgs4, DecipherMgs4
 from millegrilles_messages.certificats.Generes import (
     CleCertificatGenere,
@@ -17,6 +23,12 @@ from millegrilles_messages.certificats.CertificatsMillegrille import (
 )
 from millegrilles_messages.messages.CleCertificat import CleCertificat
 from cryptography.x509 import BasicConstraints
+
+
+@pytest.fixture(autouse=True)
+def _activer_v1_dual_use(monkeypatch):
+    """Reactive le wrap legacy V1 pour ces tests (chemin conserve, desactive par defaut)."""
+    monkeypatch.setattr(ChiffrageUtils, 'V1_DUAL_USE_ACTIVE', True)
 
 
 def generer_ca_millegrilles(cn: str = 'MilleGrilles') -> CleCertificatGenere:
@@ -194,3 +206,21 @@ async def test_chiffrage_multiple_recipients():
         decipher = DecipherMgs4.from_info(clecert, info_dechiffrage)
         data_dechiffre = decipher.update(data_chiffre) + decipher.finalize()
         assert data_original == data_dechiffre
+
+
+@pytest.mark.asyncio
+async def test_v1_dual_use_desactive_refuse_wrap_legacy(monkeypatch):
+    """Le wrap V1 dual-use est desactive par defaut: un destinataire sans X-Key
+    doit faire echouer le chiffrage (aligne Rust chiffrer_cles_v2 a94b9c6)."""
+    monkeypatch.setattr(ChiffrageUtils, 'V1_DUAL_USE_ACTIVE', False)
+
+    ca_genere = generer_ca_millegrilles()
+    clecert_instance = generer_clecert_instance(ca_genere=ca_genere)
+    public_x25519 = ca_genere.clecertificat.enveloppe.get_public_x25519()
+
+    cipher = CipherMgs4(public_x25519)
+    cipher.update(b'data')
+    cipher.finalize()
+
+    with pytest.raises(ValueError, match="Missing X-Key"):
+        cipher.get_info_dechiffrage([clecert_instance.enveloppe])

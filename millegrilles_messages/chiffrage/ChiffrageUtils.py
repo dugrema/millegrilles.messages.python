@@ -9,6 +9,17 @@ from millegrilles_messages.messages.Ed25519Utils import chiffrer_cle_ed25519
 from millegrilles_messages.messages.cle_entree import chiffrer_cle_secrete_v2, TAILLE_CLE_SECRETE
 from millegrilles_messages.messages.FormatteurMessages import preparer_message_bytes
 
+# D-026/D-027 — le wrap legacy V1 dual-use (Ed25519 -> X25519 derivee) est
+# DESACTIVE cote emetteur, aligne sur Rust chiffrage_cles.rs::chiffrer_cles_v2
+# (commit a94b9c6): un destinataire sans extension X-Key (OID 1.2.3.4.7) fait
+# desormais echouer le chiffrage au lieu de retomber silencieusement sur le
+# blob Ed->X. Le code legacy est conserve (pas supprime) — remettre ce drapeau
+# a True pour restaurer le fallback V1 (rollback / tests d'integration).
+# NOTE: ceci ne touche que l'EMETTEUR; le recepteur conserve la lecture legacy
+# (Mgs4.DecipherMgs4.from_info: clesV2 prioritaire puis cles/cle) pour les
+# anciens messages.
+V1_DUAL_USE_ACTIVE = False
+
 
 class ParametresChiffrage:
 
@@ -108,6 +119,14 @@ def generer_info_chiffrage(cle_secrete: bytes, iv: Optional[bytes], tag: Optiona
                 # Entree V2 structuree (clesV2 map) — pas de blob legacy.
                 cles_v2[fingerprint] = entree_v2
             else:
+                if not V1_DUAL_USE_ACTIVE:
+                    # V1 dual-use desactive (D-026/D-027) — echec franc au lieu du
+                    # wrap Ed->X silent (aligne Rust chiffrer_cles_v2 a94b9c6).
+                    raise ValueError(
+                        "Missing X-Key from certificate — V1 dual-use desactive: "
+                        "destinataire sans extension X-Key (OID 1.2.3.4.7, X25519) ou cle "
+                        "de signature emetteur absente; entree V2 impossible. "
+                        "Voir ChiffrageUtils.V1_DUAL_USE_ACTIVE pour restaurer le fallback V1.")
                 cle_asym, _ = chiffrage_asymmetrique(enveloppe, cle_secrete)
                 cles[fingerprint] = cle_asym
 
