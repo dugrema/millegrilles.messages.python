@@ -286,7 +286,7 @@ class MilleGrillesBusContext:
 
     def get_tcp_connector(self) -> TCPConnector:
         # Prepare connection information (SSL)
-        ssl_context = False
+        ssl_context = None
         filehost = self.filehost
         if filehost:
             if filehost.filehost_params.method == 'millegrille':
@@ -301,9 +301,9 @@ class MilleGrillesBusContext:
                 ssl_context = self.ssl_client_context
 
         if ssl_context:
-            connector = TCPConnector(ssl=ssl_context)
+            connector = TCPConnector(ssl_context=ssl_context)
         else:
-            connector = TCPConnector()
+            connector = TCPConnector(verify_ssl=False)
 
         return connector
 
@@ -363,14 +363,14 @@ def _load_ssl_context(configuration: MilleGrillesBusConfiguration, client=False)
         ssl_context = ssl.SSLContext(protocol=ssl.PROTOCOL_TLS_CLIENT)
     else:
         ssl_context = ssl.SSLContext(protocol=ssl.PROTOCOL_TLS_SERVER)
-        ssl_context.minimum_version = ssl.TLSVersion.TLSv1_3
-        ssl_context.verify_mode = ssl.VerifyMode.CERT_REQUIRED
-        ssl_context.post_handshake_auth = True
+
+    ssl_context.verify_mode = ssl.VerifyMode.CERT_REQUIRED
+    ssl_context.minimum_version = ssl.TLSVersion.TLSv1_3
+    ssl_context.post_handshake_auth = True
 
     LOGGER.debug("Load web certificate %s" % configuration.cert_path)
     try:
-        if not client:
-            ssl_context.load_verify_locations(capath=configuration.ca_path)
+        ssl_context.load_verify_locations(capath=configuration.ca_path)
         ssl_context.load_cert_chain(configuration.private_cert_path, configuration.key_path)
     except FileNotFoundError:
         files = "%s or %s or %s" % (configuration.cert_path, configuration.key_path, configuration.ca_path)
