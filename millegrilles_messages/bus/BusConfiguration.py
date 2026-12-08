@@ -78,7 +78,7 @@ class MilleGrillesBusConfiguration:
 
     def __init__(self):
         self.__cert_path: Optional[pathlib.Path] = None
-        self.key_path: pathlib.Path = pathlib.Path(DEFAULT_XKEY)             # Can be combined key/cert
+        self.key_path: pathlib.Path = pathlib.Path(DEFAULT_KEY)             # Can be combined key/cert
         self.ca_path: pathlib.Path = pathlib.Path(DEFAULT_CA)
         self.xkey_path: Optional[pathlib.Path] = pathlib.Path(DEFAULT_XKEY)                       # Cle X25519 separee (V2)
         self.mq_hostname = DEFAULT_MQ_HOSTNAME
