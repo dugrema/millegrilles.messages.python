@@ -20,6 +20,7 @@ ENV_MTLS_PORT = 'MTLS_PORT'
 
 # DEFAULT_CERT="/run/secrets/cert.pem"
 DEFAULT_KEY="/run/secrets/key.pem"
+DEFAULT_XKEY="/run/secrets/xkey.pem"
 DEFAULT_CA="/run/secrets/ca.pem"
 DEFAULT_MQ_HOSTNAME="mq"
 DEFAULT_MQ_PORT=5673
@@ -77,7 +78,7 @@ class MilleGrillesBusConfiguration:
 
     def __init__(self):
         self.__cert_path: Optional[pathlib.Path] = None
-        self.key_path: pathlib.Path = pathlib.Path(DEFAULT_KEY)             # Can be combined key/cert
+        self.key_path: pathlib.Path = pathlib.Path(DEFAULT_XKEY)             # Can be combined key/cert
         self.ca_path: pathlib.Path = pathlib.Path(DEFAULT_CA)
         self.xkey_path: Optional[pathlib.Path] = None                       # Cle X25519 separee (V2)
         self.mq_hostname = DEFAULT_MQ_HOSTNAME
@@ -141,10 +142,11 @@ class MilleGrillesBusConfiguration:
         :param ca_path: CA file
         :return:
         """
-        # Cle X25519 separee (V2) — resolution explicite puis conventions de nommage
-        path_x25519_key = resoudre_chemin_x25519(key_path, self.xkey_path)
+        # Cle X25519 separee (V2)
+        if not self.xkey_path or not os.path.exists(self.xkey_path) or not os.path.isfile(self.xkey_path):
+            raise FileNotFoundError(f"XKey file not found at path {self.xkey_path}")
 
-        clecert = CleCertificat.from_files(key_path, cert_path, path_x25519_key=path_x25519_key)
+        clecert = CleCertificat.from_files(key_path, cert_path, path_x25519_key=self.xkey_path)
         clecert.cle_correspondent()  # Ensures the cert/key match
         ca = EnveloppeCertificat.from_file(ca_path)
         idmg = ca.idmg
