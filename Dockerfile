@@ -13,7 +13,6 @@ ENV BUILD_FOLDER=/opt/millegrilles/build \
 WORKDIR /opt/millegrilles/build
 
 COPY requirements.txt $BUILD_FOLDER/requirements.txt
-COPY ./fixes/oscrypto_130_fix_d5f3437ed24257895ae1edd9e503cfb352e635a8.zip $BUILD_FOLDER/oscrypto_130_fix_d5f3437ed24257895ae1edd9e503cfb352e635a8.zip
 
 RUN pip3 install setuptools && \
     pip3 install --no-cache-dir -r $BUILD_FOLDER/requirements.txt
