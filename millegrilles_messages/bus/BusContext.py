@@ -349,21 +349,25 @@ class MilleGrillesBusContext:
         #     self.__logger.exception("Error loading filehost")
         #     self.filehost = None
 
+
 def _load_ssl_context(configuration: MilleGrillesBusConfiguration) -> ssl.SSLContext:
     # Use create_default_context for proper hostname verification and secure defaults
-    # SERVER_AUTH = client verifying server (used for outgoing HTTPS connections)
     # Client certificates are loaded via load_cert_chain for mTLS.
-    ssl_context = ssl.create_default_context(purpose=ssl.Purpose.SERVER_AUTH, cafile=configuration.ca_path)
-    ssl_context.minimum_version = ssl.TLSVersion.TLSv1_2
+    ssl_context = ssl.SSLContext(protocol=ssl.PROTOCOL_TLS_SERVER)
+    ssl_context.minimum_version = ssl.TLSVersion.TLSv1_3
+    ssl_context.verify_mode = ssl.VerifyMode.CERT_REQUIRED
+    ssl_context.post_handshake_auth = True
 
     LOGGER.debug("Load web certificate %s" % configuration.cert_path)
     try:
+        ssl_context.load_verify_locations(capath=configuration.ca_path)
         ssl_context.load_cert_chain(configuration.private_cert_path, configuration.key_path)
     except FileNotFoundError:
-        files = "%s or %s" % (configuration.cert_path, configuration.key_path)
+        files = "%s or %s or %s" % (configuration.cert_path, configuration.key_path, configuration.ca_path)
         raise ConfigurationFileError(files)
 
     return ssl_context
+
 
 def load_certificates(key_path: str, cert_path: str, ca_path: str, xkey_path=None) -> (CleCertificat, EnveloppeCertificat):
     # Cle X25519 separee (V2) — resolution explicite puis conventions de nommage.
