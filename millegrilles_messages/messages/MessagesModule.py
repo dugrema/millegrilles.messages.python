@@ -6,6 +6,8 @@ import datetime
 import json
 import logging
 
+from cryptography.hazmat.primitives.asymmetric import ed25519
+
 from threading import Event as EventThreading
 from typing import Optional, Union, AsyncGenerator, Any
 from uuid import uuid4
@@ -985,7 +987,14 @@ class MessageConsumerVerificateur(MessageConsumer):
             if message.kind == 6:
                 # Reponse chiffre, on tente de la dechiffrer
                 try:
-                    parsed = self._module_messages.dechiffrer_reponse(parsed)
+                    # V2: cle publique Ed25519 de l'emetteur (verifiee ci-dessus) —
+                    # requise pour la verification du keyId des entrees clesV2.
+                    sender_ed25519_pub = None
+                    if enveloppe_certificat is not None:
+                        public_key = enveloppe_certificat.certificat.public_key()
+                        if isinstance(public_key, ed25519.Ed25519PublicKey):
+                            sender_ed25519_pub = public_key
+                    parsed = self._module_messages.dechiffrer_reponse(parsed, sender_ed25519_pub)
                     message.set_parsed_dechiffre(parsed)
                 except KeyError:
                     # Le message n'est pas dechiffrable localement. Agir comme passthrough (e.g. pour client web)

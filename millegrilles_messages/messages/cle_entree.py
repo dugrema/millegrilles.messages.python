@@ -4,10 +4,12 @@ Primitives canoniques d'entree de cle V2 (docs/pqc_design.md §4, §9, §16).
 Une `CleEntreeV2` est un dictionnaire JSON a plat — pas de blob binaire, pas de
 marqueurs multibase. Tous les champs binaires sont en base64url (RFC 4648, sans
 remplissage). Le `keyId` EST la signature Ed25519 de
-`blake2s-256("mg-key-" || json(domaines) || ephPub)`, servant a la fois de
+`blake2s-256("mg-key-" || json(domaines) || encPub)`, servant a la fois de
 signature et d'identifiant de cle (non-repudiation de domaine, §4.4).
 
 Ce module reproduit `millegrilles_cryptographie::cle_entree` (Rust) octet par octet.
+Les noms de champs suivent exactement la serialisation serde du struct Rust
+`CleEntreeV2` (messages wire: `encPub`, `encAlgo`, `pqcEncPub`, `pqcEncAlgo`).
 Voir docs/decisions.md D-001..D-009.
 
 === Matrice de support des algorithmes ===
@@ -60,12 +62,12 @@ class CleEntreeV2(TypedDict, total=False):
     keyId: str
     version: int
     domaines: List[str]
-    ephPub: str
-    ephAlgo: str
-    nonce: str  # base64url 12-byte ChaCha20-Poly1305 nonce (random, CSPRNG, D-004)
-    ct: str
-    pqcPub: Optional[str]
-    pqcAlgo: Optional[str]
+    encPub: str   # base64url cle publique ephemere (32B X25519, 56B X448)
+    encAlgo: str  # "x25519" | "x448"
+    nonce: str    # base64url 12-byte ChaCha20-Poly1305 nonce (random, CSPRNG, D-004)
+    ct: str       # base64url ciphertext + tag
+    pqcEncPub: Optional[str]   # hybride seulement: base64url ML-KEM ciphertext
+    pqcEncAlgo: Optional[str]  # hybride seulement: "mlkem-512" | "mlkem-768" | "mlkem-1024"
 
 
 # ---------------------------------------------------------------------------
@@ -82,7 +84,7 @@ def b64url_decode(s: str) -> bytes:
 
 
 def est_hybride(entry: CleEntreeV2) -> bool:
-    return entry.get("pqcPub") is not None and entry.get("pqcAlgo") is not None
+    return entry.get("pqcEncPub") is not None and entry.get("pqcEncAlgo") is not None
 
 
 # ---------------------------------------------------------------------------
@@ -152,7 +154,7 @@ def chiffrer_cle_secrete_v2(
     domaines: List[str],
 ) -> CleEntreeV2:
     """Chiffre un secret de 32 octets vers la cle publique X25519 independante du
-    destinataire (OID 1.2.3.4.7, §7.2). Entree classique (sans pqcPub)."""
+    destinataire (OID 1.2.3.4.7, §7.2). Entree classique (sans pqcEncPub)."""
     return _chiffrer_cle_secrete_v2_generic(cle_secrete, recipient_x_pub, sender_ed25519_privee, domaines, ALGO_X25519)
 
 
@@ -167,7 +169,7 @@ def chiffrer_cle_secrete_v2_x448(
     domaines: List[str],
 ) -> CleEntreeV2:
     """Chiffre un secret de 32 octets vers la cle publique X448 independante du
-    destinataire. Entree classique (sans pqcPub)."""
+    destinataire. Entree classique (sans pqcEncPub)."""
     return _chiffrer_cle_secrete_v2_generic(cle_secrete, recipient_x448_pub, sender_ed25519_privee, domaines, ALGO_X448)
 
 
@@ -201,13 +203,13 @@ def _chiffrer_cle_secrete_v2_generic(
     nonce = os.urandom(TAILLE_NONCE)  # Random nonce (D-004)
     ct = ChaCha20Poly1305(chacha_key).encrypt(nonce, cle_secrete, None)
 
-    # 7. Dictionnaire d'entree.
+    # 7. Dictionnaire d'entree — noms de champs alignes sur la serialisation serde Rust.
     return {
         "keyId": b64url_encode(keyid),
         "version": CLE_ENTREE_VERSION,
         "domaines": list(domaines),
-        "ephPub": b64url_encode(eph_pub_raw),
-        "ephAlgo": algo,
+        "encPub": b64url_encode(eph_pub_raw),
+        "encAlgo": algo,
         "nonce": b64url_encode(nonce),
         "ct": b64url_encode(ct),
     }
@@ -251,11 +253,11 @@ def _dechiffrer_cle_secrete_v2_generic(
     if est_hybride(entry):
         raise ValueError("cle_entree: entree hybride — dechiffrer_cle_secrete_v2 non supportee")
 
-    algo = entry.get("ephAlgo")
+    algo = entry.get("encAlgo")
     if algo not in (ALGO_X25519, ALGO_X448):
         raise ValueError(f"cle_entree: algorithme ephemere inconnu '{algo}'")
 
-    eph_pub_raw = b64url_decode(entry["ephPub"])
+    eph_pub_raw = b64url_decode(entry["encPub"])
     nonce = b64url_decode(entry["nonce"])
     ct = b64url_decode(entry["ct"])
 
@@ -268,11 +270,11 @@ def _dechiffrer_cle_secrete_v2_generic(
     # 2. ECDH + KDF.
     if algo == ALGO_X25519:
         if attendu_algo != ALGO_X25519:
-            raise ValueError("cle_entree: ephAlgo ne correspond pas a la cle privee")
+            raise ValueError("cle_entree: encAlgo ne correspond pas a la cle privee")
         peer_pub = X25519PublicKey.from_public_bytes(eph_pub_raw)
     elif algo == ALGO_X448:
         if attendu_algo != ALGO_X448:
-            raise ValueError("cle_entree: ephAlgo ne correspond pas a la cle privee")
+            raise ValueError("cle_entree: encAlgo ne correspond pas a la cle privee")
         peer_pub = X448PublicKey.from_public_bytes(eph_pub_raw)
     else:
         raise ValueError(f"cle_entree: algorithme inconnu '{algo}'")

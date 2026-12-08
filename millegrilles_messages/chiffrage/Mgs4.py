@@ -1,6 +1,7 @@
 import multibase
 
 from cryptography.hazmat.primitives.asymmetric import x25519
+from cryptography.hazmat.primitives.asymmetric import ed25519
 from cryptography.hazmat.primitives.serialization import (
     Encoding,
     PublicFormat,
@@ -24,6 +25,12 @@ from typing import Optional, Union
 
 from millegrilles_messages.messages.Hachage import Hacheur
 from millegrilles_messages.messages.EnveloppeCertificat import EnveloppeCertificat
+from millegrilles_messages.messages.cle_entree import (
+    CLE_ENTREE_VERSION,
+    ALGO_X25519,
+    est_hybride,
+    dechiffrer_cle_secrete_v2,
+)
 from millegrilles_messages.chiffrage.ChiffrageUtils import generer_info_chiffrage
 
 # Taille maximale d'un bloc de donnees chiffrees (65536 = 64 KiB)
@@ -127,9 +134,14 @@ class CipherMgs4WithSecret:
         self.__taille_chiffree += len(data_out)
         return data_out
 
-    def params_dechiffrage(self, public_peer_x25519: x25519.X25519PublicKey, enveloppes: Optional[list[EnveloppeCertificat]] = None) -> dict:
+    def params_dechiffrage(self, public_peer_x25519: x25519.X25519PublicKey,
+                           enveloppes: Optional[list[EnveloppeCertificat]] = None,
+                           sender_ed25519_privee: Optional[ed25519.Ed25519PrivateKey] = None,
+                           domaines: Optional[list] = None) -> dict:
         return generer_info_chiffrage(self.__cle_secrete, None, None, self.__header, self.__hachage,
-                                      enveloppes)
+                                      enveloppes,
+                                      sender_ed25519_privee=sender_ed25519_privee,
+                                      domaines=domaines)
 
     @property
     def taille_dechiffree(self):
@@ -146,8 +158,12 @@ class CipherMgs4(CipherMgs4WithSecret):
         self.__public_peer_x25519, cle_secrete = generer_cle_secrete(public_key)
         super().__init__(cle_secrete)
 
-    def get_info_dechiffrage(self, enveloppes: Optional[list[EnveloppeCertificat]] = None) -> dict:
-        return self.params_dechiffrage(self.__public_peer_x25519, enveloppes)
+    def get_info_dechiffrage(self, enveloppes: Optional[list[EnveloppeCertificat]] = None,
+                             sender_ed25519_privee: Optional[ed25519.Ed25519PrivateKey] = None,
+                             domaines: Optional[list] = None) -> dict:
+        return self.params_dechiffrage(self.__public_peer_x25519, enveloppes,
+                                       sender_ed25519_privee=sender_ed25519_privee,
+                                       domaines=domaines)
 
 
 class DecipherMgs4:
@@ -185,8 +201,8 @@ class DecipherMgs4:
 
         Strategy:
         1. Try pulling at CONST_TAILLE_BUFFER (65536) - the standard complete tag
-        2. If that fails, try the full buffer (single small tag)
-        3. If that also fails, there's not enough data yet
+        2. Try the full buffer (single small message or final partial tag)
+        3. If that fails, there's not enough data yet
         """
         buf_len = len(self.__buffer)
         if buf_len < crypto_secretstream_xchacha20poly1305_ABYTES:
@@ -212,10 +228,43 @@ class DecipherMgs4:
         return None
 
     @staticmethod
-    def from_info(clecert, info_dechiffrage: dict):
+    def from_info(clecert, info_dechiffrage: dict,
+                  sender_ed25519_pub: Optional[ed25519.Ed25519PublicKey] = None):
+        """
+        Creer un decipher a partir des informations dechiffrage d'un message.
 
-        # Dechiffrer cle — prefer fingerprint-specific key, fall back to generic 'cle'
+        Dispatch V2/V1 (aligne sur Rust `DechiffrageInterMillegrille::to_cle_dechiffrage`,
+        structfix §3.1 — la map de provenance est le discriminateur):
+        - `clesV2[fingerprint]`: entree V2 canonique — dechiffree avec la cle X25519
+          independante (fichier xkey separe), verification du keyId contre la cle
+          Ed25519 de l'emetteur (`sender_ed25519_pub`, requise).
+        - `cles[fingerprint]` puis `cle`: wrap legacy V1 (Ed25519 -> X25519 derivee).
+        """
+
         fingerprint = clecert.enveloppe.fingerprint
+
+        # --- Entrees V2 structurees (priorite, map clesV2) ---
+        cles_v2 = info_dechiffrage.get('clesV2')
+        if cles_v2 and fingerprint in cles_v2:
+            entry = cles_v2[fingerprint]
+
+            if entry.get('version') != CLE_ENTREE_VERSION:
+                raise ValueError("cle_entree: version d'entree de cle inattendue (%s)" % entry.get('version'))
+            if est_hybride(entry):
+                # Les entrees hybrides (ML-KEM) sont dechiffrees exclusivement par le KeyMaster.
+                raise ValueError("cle_entree: entree hybride PQC non supportee cote service Python")
+            if entry.get('encAlgo') != ALGO_X25519:
+                # X448 est reserve aux cles de backup (D-012) — les services n'ont pas cette cle.
+                raise ValueError("cle_entree: algorithme d'entree V2 '%s' non supporte cote service" % entry.get('encAlgo'))
+            if sender_ed25519_pub is None:
+                raise ValueError("cle_entree: cle publique Ed25519 de l'emetteur requise pour verifier le keyId")
+
+            # Cle X25519 independante obligatoire — pas de repli sur la cle derivee d'Ed25519.
+            cle_privee_x25519 = clecert.get_private_x25519_strict()
+            cle_secrete = dechiffrer_cle_secrete_v2(entry, cle_privee_x25519, sender_ed25519_pub)
+            return DecipherMgs4.from_info_with_key(cle_secrete, info_dechiffrage)
+
+        # --- Wrap legacy V1: prefer fingerprint-specific key, fall back to generic 'cle' ---
         if fingerprint in info_dechiffrage.get('cles', {}):
             cle_chiffree = info_dechiffrage['cles'][fingerprint]
         elif 'cle' in info_dechiffrage:

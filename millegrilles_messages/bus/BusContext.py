@@ -9,7 +9,7 @@ from asyncio import TaskGroup
 from typing import Optional, Union, Callable, Awaitable, Any
 from urllib.parse import urlparse
 
-from millegrilles_messages.bus.BusConfiguration import MilleGrillesBusConfiguration
+from millegrilles_messages.bus.BusConfiguration import MilleGrillesBusConfiguration, resoudre_chemin_x25519
 from millegrilles_messages.bus.BusExceptions import ConfigurationFileError
 # from millegrilles_messages.bus.PikaConnector import MilleGrillesPikaConnector
 from millegrilles_messages.messages.CleCertificat import CleCertificat
@@ -95,7 +95,8 @@ class MilleGrillesBusContext:
         configuration = self.__configuration
 
         # Read all configuration from disk
-        clecert, ca = load_certificates(configuration.key_path, configuration.cert_path, configuration.ca_path)
+        clecert, ca = load_certificates(configuration.key_path, configuration.cert_path, configuration.ca_path,
+                                        xkey_path=getattr(configuration, 'xkey_path', None))
         signateur, formatteur = load_message_formatter(clecert, ca)
 
         if clecert.enveloppe.date_valide() is False:
@@ -364,8 +365,10 @@ def _load_ssl_context(configuration: MilleGrillesBusConfiguration) -> ssl.SSLCon
 
     return ssl_context
 
-def load_certificates(key_path: str, cert_path: str, ca_path: str) -> (CleCertificat, EnveloppeCertificat):
-    clecert = CleCertificat.from_files(key_path, cert_path)
+def load_certificates(key_path: str, cert_path: str, ca_path: str, xkey_path=None) -> (CleCertificat, EnveloppeCertificat):
+    # Cle X25519 separee (V2) — resolution explicite puis conventions de nommage
+    path_x25519_key = resoudre_chemin_x25519(key_path, xkey_path)
+    clecert = CleCertificat.from_files(key_path, cert_path, path_x25519_key=path_x25519_key)
     clecert.cle_correspondent()  # Ensures the cert/key match
     ca = EnveloppeCertificat.from_file(ca_path)
     idmg = ca.idmg

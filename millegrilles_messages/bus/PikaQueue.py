@@ -7,6 +7,7 @@ from asyncio import TaskGroup
 from typing import Any, Callable, Optional, Coroutine, Union, Awaitable
 
 from cryptography.x509 import ExtensionNotFound
+from cryptography.hazmat.primitives.asymmetric import ed25519
 from pika.channel import Channel
 from pika.frame import Method
 from pika.spec import Basic, BasicProperties
@@ -251,7 +252,16 @@ class MilleGrillesPikaQueueConsumer:
             if message_wrapper and message_wrapper.kind in [6, 8]:
                 original = message_wrapper.original
                 try:
-                    decrypted_content = dechiffrer_reponse(self._context.signing_key, original)
+                    # V2: la cle publique Ed25519 de l'emetteur (verifiee au prealable par
+                    # le validateur de messages) est requise pour la verification du keyId
+                    # des entrees clesV2. Absente pour les wraps legacy V1.
+                    sender_enveloppe = message_wrapper.certificat
+                    sender_ed25519_pub = None
+                    if sender_enveloppe is not None:
+                        public_key = sender_enveloppe.certificat.public_key()
+                        if isinstance(public_key, ed25519.Ed25519PublicKey):
+                            sender_ed25519_pub = public_key
+                    decrypted_content = dechiffrer_reponse(self._context.signing_key, original, sender_ed25519_pub)
                     message_wrapper.set_parsed_dechiffre(decrypted_content)
                 except Exception:
                     # Unable to decrypt message — it may not be intended for this instance

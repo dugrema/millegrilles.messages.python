@@ -10,6 +10,7 @@ import pytz
 from typing import Union, Optional
 
 from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ed25519
 
 from millegrilles_messages.chiffrage.SignatureDomaines import SignatureDomaines
 from millegrilles_messages.messages import Constantes
@@ -269,9 +270,25 @@ class FormatteurMessageMilleGrilles:
         contenu = cipher.update(contenu)
         contenu += cipher.finalize()
         if nouvelle_cle:
-            meta_dechiffrage = cipher.get_info_dechiffrage(cles_chiffrage)
+            # V2 (D-027, aligne sur Rust encrypt_into_alloc/chiffrer_cles_v2): les
+            # destinataires avec extension X-Key (X25519) recoivent une entree canonique
+            # (map `clesV2`); les autres (pre-V2, X448) conservent le wrap legacy (map `cles`).
+            # La cle de signature Ed25519 de l'emetteur est requise pour le keyId — sans elle,
+            # uniquement le wrap legacy (comme Rust quand signing_key est absent).
+            sender_ed25519_privee = self.clecert.private_key
+            if not isinstance(sender_ed25519_privee, ed25519.Ed25519PrivateKey):
+                sender_ed25519_privee = None
+            # NB: domaines vide — aligne sur le builder Rust formatteur_messages
+            # (domaines_chiffrage non renseigne -> unwrap_or_default), voir D-027/decisions.md.
+            # Le 'domaine' du message reste renseigne via signer_message/SignatureDomaines.
+            meta_dechiffrage = cipher.get_info_dechiffrage(
+                cles_chiffrage,
+                sender_ed25519_privee=sender_ed25519_privee,
+                domaines=[],
+            )
+            cle_ca_wrapped = meta_dechiffrage.get('cle')
             domaines_signature = SignatureDomaines.signer_domaines(
-                cle_secrete, [domaine], meta_dechiffrage['cle'][1:])
+                cle_secrete, [domaine], cle_ca_wrapped[1:] if cle_ca_wrapped else None)
             domaines_signature_dict = domaines_signature.to_dict()
         else:
             domaines_signature_dict = None
@@ -286,7 +303,12 @@ class FormatteurMessageMilleGrilles:
         }
 
         if meta_dechiffrage:
-            dechiffrage['cles'] = meta_dechiffrage['cles']
+            # Les deux maps de provenance peuvent coexister (destinataires mixtes) —
+            # structfix §3.1: la map est le discriminateur, jamais de JSON-in-string.
+            if 'cles' in meta_dechiffrage:
+                dechiffrage['cles'] = meta_dechiffrage['cles']
+            if 'clesV2' in meta_dechiffrage:
+                dechiffrage['clesV2'] = meta_dechiffrage['clesV2']
         if domaines_signature_dict:
             dechiffrage['signature'] = domaines_signature_dict
 

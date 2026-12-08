@@ -13,6 +13,7 @@ from millegrilles_messages.messages.EnveloppeCertificat import EnveloppeCertific
 ENV_CERT_PATH = 'CERT_PATH'
 ENV_KEY_PATH = 'KEY_PATH'
 ENV_CA_PATH = 'CA_PATH'
+ENV_XKEY_PATH = 'XKEY_PATH'
 ENV_MQ_HOSTNAME = 'MQ_HOSTNAME'
 ENV_MQ_PORT = 'MQ_PORT'
 ENV_MTLS_PORT = 'MTLS_PORT'
@@ -28,8 +29,49 @@ DEFAULT_REDIS_PORT=6379
 DEFAULT_REDIS_PASSWORD_PATH='/run/secrets/redis.txt'
 DEFAULT_MTLS_PORT=444
 
+# Convention de montage docker pour la cle X25519 separee (cles V2, OID 1.2.3.4.7)
+DOCKER_XKEY_PATH = pathlib.Path('/run/secrets/xkey.pem')
+
 
 LOGGER = logging.getLogger(__name__)
+
+
+def resoudre_chemin_x25519(key_path: Optional[Union[str, pathlib.Path]],
+                           xkey_path: Optional[Union[str, pathlib.Path]] = None) -> Optional[pathlib.Path]:
+    """
+    Resoudre le chemin de la cle privee X25519 separee (architecture V2 cles).
+
+    Ordre de resolution:
+    1. `xkey_path` explicite (ex: variable d'environnement XKEY_PATH) s'il existe.
+    2. Convention stem: cote du fichier de cle — combined (name.pem) -> name.xkey.pem,
+       split (name.key.pem) -> name.xkey.pem.
+    3. Montage docker standard /run/secrets/xkey.pem s'il existe.
+
+    Retourne None si aucune cle separee n'est trouvee (certificat legacy — cle
+    derivee d'Ed25519, wrap V1 uniquement).
+    """
+    if xkey_path:
+        p = pathlib.Path(xkey_path)
+        if p.exists():
+            return p
+
+    if key_path:
+        key_path = pathlib.Path(key_path)
+        key_stem = key_path.stem  # e.g., 'manager' from 'manager.pem' or 'manager.key' from 'manager.key.pem'
+        # For split files (name.key.pem), the stem is 'name.key', we want 'name.xkey.pem'
+        if key_stem.endswith('.key'):
+            base_name = key_stem[:-4]  # Remove '.key'
+        else:
+            base_name = key_stem
+        xkey_candidate = key_path.parent / f"{base_name}.xkey.pem"
+        if xkey_candidate.exists():
+            return xkey_candidate
+
+    if DOCKER_XKEY_PATH.exists():
+        return DOCKER_XKEY_PATH
+
+    return None
+
 
 class MilleGrillesBusConfiguration:
 
@@ -37,6 +79,7 @@ class MilleGrillesBusConfiguration:
         self.__cert_path: Optional[pathlib.Path] = None
         self.key_path: pathlib.Path = pathlib.Path(DEFAULT_KEY)             # Can be combined key/cert
         self.ca_path: pathlib.Path = pathlib.Path(DEFAULT_CA)
+        self.xkey_path: Optional[pathlib.Path] = None                       # Cle X25519 separee (V2)
         self.mq_hostname = DEFAULT_MQ_HOSTNAME
         self.mq_port = DEFAULT_MQ_PORT
         self.mtls_port = DEFAULT_MTLS_PORT
@@ -56,6 +99,7 @@ class MilleGrillesBusConfiguration:
         self.__cert_path = MilleGrillesBusConfiguration.__load_path(os.environ.get(ENV_CERT_PATH) or self.cert_path)
         self.key_path = MilleGrillesBusConfiguration.__load_path(os.environ.get(ENV_KEY_PATH)) or self.key_path
         self.ca_path = MilleGrillesBusConfiguration.__load_path(os.environ.get(ENV_CA_PATH)) or self.ca_path
+        self.xkey_path = MilleGrillesBusConfiguration.__load_path(os.environ.get(ENV_XKEY_PATH))
         self.mq_hostname = os.environ.get(ENV_MQ_HOSTNAME) or self.mq_hostname
         self.redis_hostname = os.environ.get(ENV_REDIS_HOSTNAME) or self.redis_hostname
         self.redis_username = os.environ.get(ENV_REDIS_USERNAME) or self.redis_username
@@ -97,20 +141,8 @@ class MilleGrillesBusConfiguration:
         :param ca_path: CA file
         :return:
         """
-        # Check for separate X25519 private key file
-        # For combined (name.pem) → name.xkey.pem
-        # For split (name.key.pem) → name.xkey.pem
-        path_x25519_key = None
-        if key_path is not None:
-            key_stem = key_path.stem  # e.g., 'manager' from 'manager.pem' or 'manager.key' from 'manager.key.pem'
-            # For split files (name.key.pem), the stem is 'name.key', we want 'name.xkey.pem'
-            if key_stem.endswith('.key'):
-                base_name = key_stem[:-4]  # Remove '.key'
-            else:
-                base_name = key_stem
-            xkey_path = key_path.parent / f"{base_name}.xkey.pem"
-            if xkey_path.exists():
-                path_x25519_key = xkey_path
+        # Cle X25519 separee (V2) — resolution explicite puis conventions de nommage
+        path_x25519_key = resoudre_chemin_x25519(key_path, self.xkey_path)
 
         clecert = CleCertificat.from_files(key_path, cert_path, path_x25519_key=path_x25519_key)
         clecert.cle_correspondent()  # Ensures the cert/key match

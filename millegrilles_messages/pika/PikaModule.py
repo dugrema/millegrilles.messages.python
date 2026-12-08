@@ -10,6 +10,7 @@ from pika.adapters.asyncio_connection import AsyncioConnection
 from pika.adapters.utils.connection_workflow import AMQPConnectionWorkflowFailed
 from pika.channel import Channel
 from redis.exceptions import ConnectionError
+from cryptography.hazmat.primitives.asymmetric import ed25519
 
 from millegrilles_messages.chiffrage.DechiffrageUtils import dechiffrer_reponse
 from millegrilles_messages.messages import Constantes
@@ -80,8 +81,9 @@ class PikaModule(MessagesModule):
         self._producer = PikaModuleProducer(self, self._enveloppe_ca)
         validateur_certificats.set_producer_messages(self._producer)  # Wiring pour requete certificats
 
-        # Conserver clecert pour dechiffrage reponses
-        self.__clecert = CleCertificat.from_files(self.configuration.key_pem_path, self.configuration.cert_pem_path)
+        # Conserver clecert pour dechiffrage reponses (avec cle X25519 separee V2 si disponible)
+        self.__clecert = CleCertificat.from_files(self.configuration.key_pem_path, self.configuration.cert_pem_path,
+                                                  path_x25519_key=self.configuration.xkey_pem_path)
 
         # Creer reply-q, consumer
         if reply_res:
@@ -95,8 +97,8 @@ class PikaModule(MessagesModule):
                 consumer = PikaModuleConsumer(self, consumer_res)
                 self.ajouter_consumer(consumer)
 
-    def dechiffrer_reponse(self, message: dict) -> dict:
-        return dechiffrer_reponse(self.__clecert, message)
+    def dechiffrer_reponse(self, message: dict, sender_ed25519_pub: Optional[ed25519.Ed25519PublicKey] = None) -> dict:
+        return dechiffrer_reponse(self.__clecert, message, sender_ed25519_pub)
 
     async def entretien(self, event_stop: asyncio.Event):
         if self.__connexion is not None:
@@ -487,7 +489,8 @@ class PikaModuleProducer(MessageProducerFormatteur):
 
     def __init__(self, pika_module: PikaModule, enveloppe_ca: EnveloppeCertificat):
         configuration = pika_module.configuration
-        clecert = CleCertificat.from_files(configuration.key_pem_path, configuration.cert_pem_path)
+        clecert = CleCertificat.from_files(configuration.key_pem_path, configuration.cert_pem_path,
+                                           path_x25519_key=configuration.xkey_pem_path)
 
         super().__init__(pika_module, clecert, enveloppe_ca)
 

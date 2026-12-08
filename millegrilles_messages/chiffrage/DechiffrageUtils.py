@@ -5,7 +5,7 @@ import zlib
 
 import multibase
 
-from typing import Union
+from typing import Optional, Union
 
 from millegrilles_messages.messages.CleCertificat import CleCertificat
 from millegrilles_messages.chiffrage.Mgs4 import DecipherMgs4
@@ -139,12 +139,20 @@ def get_decipher_cle_secrete(cle_secrete: bytes, info_dechiffrage):
     return decipher
 
 
-def dechiffrer_reponse(cle: Union[CleCertificat, bytes], message: dict) -> dict:
+def dechiffrer_reponse(cle: Union[CleCertificat, bytes], message: dict,
+                       sender_ed25519_pub: Optional[object] = None) -> dict:
+    """
+    Dechiffrer un message de reponse chiffre (kind 6/8).
+
+    :param sender_ed25519_pub: Cle publique Ed25519 de l'emetteur du message (verifiee
+        au prealable via le validateur de messages). Requise pour les entrees V2
+        (verification du keyId). Optionnel pour les wraps legacy V1.
+    """
     dechiffrage = message['dechiffrage']
     format_chiffrage = dechiffrage['format']
     if format_chiffrage == 'mgs4':
         if isinstance(cle, CleCertificat):
-            decipher = DecipherMgs4.from_info(cle, dechiffrage)
+            decipher = DecipherMgs4.from_info(cle, dechiffrage, sender_ed25519_pub)
         elif isinstance(cle, bytes):
             decipher = DecipherMgs4.from_info_with_key(cle, dechiffrage)
         else:

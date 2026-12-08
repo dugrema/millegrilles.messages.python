@@ -82,8 +82,8 @@ def test_round_trip_classique():
 
     entry = chiffrer_cle_secrete_v2(cle, recipient.public_key(), sender, DOMAINES)
     assert entry['version'] == CLE_ENTREE_VERSION
-    assert entry['ephAlgo'] == 'x25519'
-    assert 'pqcPub' not in entry
+    assert entry['encAlgo'] == 'x25519'
+    assert 'pqcEncPub' not in entry
     assert not est_hybride(entry)
     assert len(entry['keyId']) == 86
 
@@ -109,7 +109,7 @@ def test_manipulation_ephpub_casse_signature():
     cle = bytes(32)
 
     entry = chiffrer_cle_secrete_v2(cle, recipient.public_key(), sender, DOMAINES)
-    entry['ephPub'] = b64url_encode(bytes(32))
+    entry['encPub'] = b64url_encode(bytes(32))
     with pytest.raises(ValueError) as exc_info:
         dechiffrer_cle_secrete_v2(entry, recipient, sender.public_key())
     assert 'signature keyId invalide' in str(exc_info.value)
@@ -135,7 +135,7 @@ def test_json_wire_sans_pqc_round_trip():
 
     entry = chiffrer_cle_secrete_v2(cle, recipient.public_key(), sender, DOMAINES)
     s = json.dumps(entry)
-    assert 'pqcPub' not in s
+    assert 'pqcEncPub' not in s
     parsed = json.loads(s)
     dec = dechiffrer_cle_secrete_v2(parsed, recipient, sender.public_key())
     assert dec == cle
@@ -145,18 +145,18 @@ def test_json_wire_sans_pqc_round_trip():
 
 
 def test_round_trip_x448():
-    """X448 classical round-trip — matches Rust ephAlgo='x448' path."""
+    """X448 classical round-trip — matches Rust encAlgo='x448' path."""
     sender = Ed25519PrivateKey.generate()
     recipient = X448PrivateKey.generate()
     cle = bytes([0xa5]) * 32
 
     entry = chiffrer_cle_secrete_v2_x448(cle, recipient.public_key(), sender, DOMAINES)
     assert entry['version'] == CLE_ENTREE_VERSION
-    assert entry['ephAlgo'] == 'x448'
+    assert entry['encAlgo'] == 'x448'
 
-    eph_pub_bytes = b64url_decode(entry['ephPub'])
+    eph_pub_bytes = b64url_decode(entry['encPub'])
     assert len(eph_pub_bytes) == 56
-    assert 'pqcPub' not in entry
+    assert 'pqcEncPub' not in entry
     assert not est_hybride(entry)
 
     dec = dechiffrer_cle_secrete_v2_x448(entry, recipient, sender.public_key())

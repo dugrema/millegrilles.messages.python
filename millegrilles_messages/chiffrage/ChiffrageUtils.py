@@ -4,8 +4,9 @@ from typing import Optional, Union
 from cryptography.hazmat.primitives.asymmetric import ed25519
 
 from millegrilles_messages.messages.Hachage import hacher_to_digest
-from millegrilles_messages.messages.EnveloppeCertificat import EnveloppeCertificat
+from millegrilles_messages.messages.EnveloppeCertificat import EnveloppeCertificat, ALGO_X25519 as ALGO_EXT_X25519
 from millegrilles_messages.messages.Ed25519Utils import chiffrer_cle_ed25519
+from millegrilles_messages.messages.cle_entree import chiffrer_cle_secrete_v2, TAILLE_CLE_SECRETE
 from millegrilles_messages.messages.FormatteurMessages import preparer_message_bytes
 
 
@@ -29,9 +30,42 @@ class ParametresChiffrage:
         pass
 
 
+def _entree_v2_ou_none(enveloppe: EnveloppeCertificat, cle_secrete: bytes,
+                       sender_ed25519_privee: Optional[ed25519.Ed25519PrivateKey],
+                       domaines: Optional[list]) -> Optional[dict]:
+    """
+    Tenter de produire une entree V2 canonique (cle_entree.py) pour un destinataire.
+
+    Aligne sur le dispatch Rust `chiffrer_cles_v2` (D-027):
+    - Certificat avec extension X-Key (OID 1.2.3.4.7) algorithme X25519 -> entree V2.
+    - Certificat sans extension (pre-V2), X448 (backup seulement, D-012), cle secrete
+      de taille inattendue ou pas de cle de signature emetteur -> None (wrap legacy).
+    """
+    if sender_ed25519_privee is None or domaines is None:
+        return None
+    if len(cle_secrete) != TAILLE_CLE_SECRETE:
+        return None
+    try:
+        result = enveloppe.get_encryption_public_key_from_cert()
+    except ValueError:
+        return None  # Certificat pre-V2 (pas d'extension X-Key) — wrap legacy (D-026)
+    if not result.est_classique or result.algo_id != ALGO_EXT_X25519:
+        return None  # X448: backup seulement (D-012) — wrap legacy
+    return chiffrer_cle_secrete_v2(cle_secrete, result.cle_publique, sender_ed25519_privee, domaines)
+
+
 def generer_info_chiffrage(cle_secrete: bytes, iv: Optional[bytes], tag: Optional[bytes], header: Optional[bytes],
                            hachage: Optional[Union[bytes, str]],
-                           enveloppes: Optional[list[EnveloppeCertificat]] = None):
+                           enveloppes: Optional[list[EnveloppeCertificat]] = None,
+                           sender_ed25519_privee: Optional[ed25519.Ed25519PrivateKey] = None,
+                           domaines: Optional[list] = None):
+    """
+    Generer les parametres de chiffrage (info dechiffrage) pour une liste de destinataires.
+
+    Les destinataires dont le certificat porte l'extension X-Key (X25519) recoivent une
+    entree V2 canonique dans la map `clesV2` (discriminateur de provenance, structfix §3.1);
+    les autres (pre-V2, X448) conservent le wrap legacy dans la map `cles`.
+    """
 
     if enveloppes is None or len(enveloppes) == 0:
         raise ValueError("Aucuns certificats fournis")
@@ -62,25 +96,37 @@ def generer_info_chiffrage(cle_secrete: bytes, iv: Optional[bytes], tag: Optiona
         hachage = None
 
     cles = dict()
+    cles_v2 = dict()
     partition = None
 
     try:
         for enveloppe in enveloppes:
-            cle_asym, fingerprint = chiffrage_asymmetrique(enveloppe, cle_secrete)
-            cles[fingerprint] = cle_asym
+            fingerprint = enveloppe.fingerprint
 
-            if enveloppe.is_root_ca is True:
-                if cle is None:
-                    cle = cle_asym
-                # Note: Do NOT overwrite cles[fingerprint] with cle/public_peer
-                # The encrypted key must remain in cles[fingerprint]
+            entree_v2 = _entree_v2_ou_none(enveloppe, cle_secrete, sender_ed25519_privee, domaines)
+            if entree_v2 is not None:
+                # Entree V2 structuree (clesV2 map) — pas de blob legacy.
+                cles_v2[fingerprint] = entree_v2
             else:
-                # Selectionner une partition au hasard (si plus d'une cle de maitre des cles)
+                cle_asym, _ = chiffrage_asymmetrique(enveloppe, cle_secrete)
+                cles[fingerprint] = cle_asym
+
+                if enveloppe.is_root_ca is True:
+                    if cle is None:
+                        cle = cle_asym
+                    # Note: Do NOT overwrite cles[fingerprint] with cle/public_peer
+                    # The encrypted key must remain in cles[fingerprint]
+
+            # Selectionner une partition au hasard (si plus d'une cle de maitre des cles)
+            if enveloppe.is_root_ca is not True:
                 partition = fingerprint
     except TypeError:
         pass  # Aucunes enveloppes
 
     info = dict()
+
+    if len(cles_v2) > 0:
+        info['clesV2'] = cles_v2
 
     if len(cles) > 0:
         info['cles'] = cles
@@ -133,19 +179,17 @@ def generer_signature_identite_cle(password: bytes, domaine: str, identificateur
 
     return signature
 
-# async function signerIdentiteCle(password, domaine, identificateurs_document, hachage_bytes) {
+# async function genererSignatureIdentiteCle(password, domaine, identificateurs_document, hachage_bytes) {
 #   // Creer l'identitie de cle (permet de determiner qui a le droit de recevoir un dechiffrage)
-#   // Signer l'itentite avec la cle secrete - prouve que l'emetteur de cette commande possede la cle secrete
+#   // Signer l'identitie avec la cle secrete - prouve que l'emetteur a la cle secrete
 #   const identiteCle = { domaine, identificateurs_document, hachage_bytes }
 #   // if(userId) identiteCle.user_id = userId
 #
-#   const clePriveeEd25519 = await hacher(password, {encoding: 'bytes', hashingCode: 'blake2s-256'})
-#
-#   const cleEd25519 = ed25519.generateKeyPair({seed: clePriveeEd25519})
+#   const hachageCle = await hacher(password, {encoding: 'bytes', hashingCode: 'blake2s-256'})
+#   const cleEd25519 = ed25519.generateKeyPair({seed: hachageCle})
 #   const signateur = new SignateurMessageEd25519(cleEd25519.privateKey)
 #   await signateur.ready
 #   const signatureIdentiteCle = await signateur.signer(identiteCle)
 #
 #   return signatureIdentiteCle
 # }
-

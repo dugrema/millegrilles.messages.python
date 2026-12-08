@@ -11,6 +11,7 @@ CONST_MQ_PARAMS = [
     Constantes.ENV_CA_PEM,
     Constantes.ENV_CERT_PEM,
     Constantes.ENV_KEY_PEM,
+    Constantes.ENV_XKEY_PEM,
     Constantes.ENV_MQ_CONNECTION_ATTEMPTS,
     Constantes.ENV_MQ_RETRY_DELAY,
     Constantes.ENV_MQ_HEARTBEAT,
@@ -42,6 +43,7 @@ class ConfigurationPika:
         self.ca_pem_path: str = '/var/opt/millegrilles/configuration/pki.millegrille.cert'
         self.cert_pem_path: Optional[str] = None
         self.key_pem_path: Optional[str] = None
+        self.xkey_pem_path: Optional[str] = None  # Cle X25519 separee (V2, OID 1.2.3.4.7)
 
         # Valeurs avec defaults
         self.connection_attempts = 2
@@ -77,6 +79,8 @@ class ConfigurationPika:
         self.ca_pem_path = dict_params.get(Constantes.ENV_CA_PEM) or self.ca_pem_path
         self.cert_pem_path = dict_params[Constantes.ENV_CERT_PEM]
         self.key_pem_path = dict_params[Constantes.ENV_KEY_PEM]
+        # Cle X25519 separee (V2) — optionnelle (certificat legacy sans X-Key)
+        self.xkey_pem_path = dict_params.get(Constantes.ENV_XKEY_PEM)
 
         # Valeurs avec defaults
         self.connection_attempts = dict_params.get(
