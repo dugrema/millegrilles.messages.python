@@ -261,8 +261,12 @@ class MilleGrillesPikaQueueConsumer:
                         public_key = sender_enveloppe.certificat.public_key()
                         if isinstance(public_key, ed25519.Ed25519PublicKey):
                             sender_ed25519_pub = public_key
-                    decrypted_content = dechiffrer_reponse(self._context.signing_key, original, sender_ed25519_pub)
-                    message_wrapper.set_parsed_dechiffre(decrypted_content)
+                    try:
+                        decrypted_content = dechiffrer_reponse(self._context.signing_key, original, sender_ed25519_pub)
+                    except KeyError:
+                        pass  # This is likely not the intended recipient (e.g. relay)
+                    else:
+                        message_wrapper.set_parsed_dechiffre(decrypted_content)
                 except Exception:
                     # Unable to decrypt message — it may not be intended for this instance
                     # (e.g. web relay), or the ciphertext is malformed/corrupted.
