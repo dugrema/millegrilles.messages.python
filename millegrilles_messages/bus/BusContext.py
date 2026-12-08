@@ -64,6 +64,7 @@ class MilleGrillesBusContext:
         # Configuration loaded from disk - can be reloaded
         # ###
         self.__ssl_context: Optional[ssl.SSLContext] = None
+        self.__ssl_client_context: Optional[ssl.SSLContext] = None
         self.__clecert: Optional[CleCertificat] = None
         self.__ca: Optional[EnveloppeCertificat] = None
         self.__instance_id: Optional[str] = None
@@ -104,6 +105,7 @@ class MilleGrillesBusContext:
 
         # Keep values in memory
         self.__ssl_context = _load_ssl_context(configuration)
+        self.__ssl_client_context = _load_ssl_context(configuration, client=True)
         self.__clecert: CleCertificat = clecert
         self.__ca: EnveloppeCertificat = ca
         self.__instance_id: str = clecert.enveloppe.subject_common_name
@@ -224,6 +226,10 @@ class MilleGrillesBusContext:
         return self.__ssl_context
 
     @property
+    def ssl_client_context(self):
+        return self.__ssl_client_context
+
+    @property
     def signing_key(self) -> CleCertificat:
         return self.__clecert
 
@@ -284,7 +290,7 @@ class MilleGrillesBusContext:
         filehost = self.filehost
         if filehost:
             if filehost.filehost_params.method == 'millegrille':
-                ssl_context = self.ssl_context
+                ssl_context = self.ssl_client_context
             elif filehost.filehost_params.method == 'nocheck':
                 # nocheck is unsafe: TLS verification is skipped entirely.
                 # The value comes from load_filehost_configuration (remotely configured).
@@ -292,7 +298,7 @@ class MilleGrillesBusContext:
                     "filehost method 'nocheck' is not supported: TLS verification must be enabled. "
                     "Ignoring remotely-configured nocheck setting.")
                 # Fall through to use ssl_context (millegrille CA verification)
-                ssl_context = self.ssl_context
+                ssl_context = self.ssl_client_context
 
         if ssl_context:
             connector = TCPConnector(ssl=ssl_context)
@@ -350,17 +356,21 @@ class MilleGrillesBusContext:
         #     self.filehost = None
 
 
-def _load_ssl_context(configuration: MilleGrillesBusConfiguration) -> ssl.SSLContext:
+def _load_ssl_context(configuration: MilleGrillesBusConfiguration, client=False) -> ssl.SSLContext:
     # Use create_default_context for proper hostname verification and secure defaults
     # Client certificates are loaded via load_cert_chain for mTLS.
-    ssl_context = ssl.SSLContext(protocol=ssl.PROTOCOL_TLS_SERVER)
-    ssl_context.minimum_version = ssl.TLSVersion.TLSv1_3
-    ssl_context.verify_mode = ssl.VerifyMode.CERT_REQUIRED
-    ssl_context.post_handshake_auth = True
+    if client:
+        ssl_context = ssl.SSLContext(protocol=ssl.PROTOCOL_TLS_CLIENT)
+    else:
+        ssl_context = ssl.SSLContext(protocol=ssl.PROTOCOL_TLS_SERVER)
+        ssl_context.minimum_version = ssl.TLSVersion.TLSv1_3
+        ssl_context.verify_mode = ssl.VerifyMode.CERT_REQUIRED
+        ssl_context.post_handshake_auth = True
 
     LOGGER.debug("Load web certificate %s" % configuration.cert_path)
     try:
-        ssl_context.load_verify_locations(capath=configuration.ca_path)
+        if not client:
+            ssl_context.load_verify_locations(capath=configuration.ca_path)
         ssl_context.load_cert_chain(configuration.private_cert_path, configuration.key_path)
     except FileNotFoundError:
         files = "%s or %s or %s" % (configuration.cert_path, configuration.key_path, configuration.ca_path)
