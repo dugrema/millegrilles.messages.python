@@ -80,7 +80,7 @@ class MilleGrillesBusConfiguration:
         self.__cert_path: Optional[pathlib.Path] = None
         self.key_path: pathlib.Path = pathlib.Path(DEFAULT_XKEY)             # Can be combined key/cert
         self.ca_path: pathlib.Path = pathlib.Path(DEFAULT_CA)
-        self.xkey_path: Optional[pathlib.Path] = None                       # Cle X25519 separee (V2)
+        self.xkey_path: Optional[pathlib.Path] = pathlib.Path(DEFAULT_XKEY)                       # Cle X25519 separee (V2)
         self.mq_hostname = DEFAULT_MQ_HOSTNAME
         self.mq_port = DEFAULT_MQ_PORT
         self.mtls_port = DEFAULT_MTLS_PORT
@@ -100,7 +100,7 @@ class MilleGrillesBusConfiguration:
         self.__cert_path = MilleGrillesBusConfiguration.__load_path(os.environ.get(ENV_CERT_PATH) or self.cert_path)
         self.key_path = MilleGrillesBusConfiguration.__load_path(os.environ.get(ENV_KEY_PATH)) or self.key_path
         self.ca_path = MilleGrillesBusConfiguration.__load_path(os.environ.get(ENV_CA_PATH)) or self.ca_path
-        self.xkey_path = MilleGrillesBusConfiguration.__load_path(os.environ.get(ENV_XKEY_PATH))
+        self.xkey_path = MilleGrillesBusConfiguration.__load_path(os.environ.get(ENV_XKEY_PATH)) or self.xkey_path
         self.mq_hostname = os.environ.get(ENV_MQ_HOSTNAME) or self.mq_hostname
         self.redis_hostname = os.environ.get(ENV_REDIS_HOSTNAME) or self.redis_hostname
         self.redis_username = os.environ.get(ENV_REDIS_USERNAME) or self.redis_username
@@ -123,16 +123,19 @@ class MilleGrillesBusConfiguration:
     def load():
         config = MilleGrillesBusConfiguration()
         config.parse_config()
-        config.reload()
+        config.reload(fail_fast=True)
 
         return config
 
-    def reload(self):
+    def reload(self, fail_fast=False):
         # Attempt to load certificates
         try:
             self.__load_certificates(self.key_path, self.cert_path, self.ca_path)
-        except FileNotFoundError:
-            LOGGER.warning("Error loading certificate files (signing key, CA)")
+        except FileNotFoundError as e:
+            if not fail_fast:
+                LOGGER.warning("Error loading certificate files (signing key, CA)")
+            else:
+                raise e
 
     def __load_certificates(self, key_path: pathlib.Path, cert_path: Optional[pathlib.Path], ca_path: pathlib.Path):
         """
