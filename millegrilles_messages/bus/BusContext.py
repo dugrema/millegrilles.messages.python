@@ -303,7 +303,7 @@ class MilleGrillesBusContext:
         if ssl_context:
             connector = TCPConnector(ssl_context=ssl_context)
         else:
-            connector = TCPConnector(verify_ssl=False)
+            connector = TCPConnector(verify_ssl=True)  # Uses internet root CAs
 
         return connector
 
