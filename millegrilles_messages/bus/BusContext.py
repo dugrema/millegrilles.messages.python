@@ -364,13 +364,19 @@ def _load_ssl_context(configuration: MilleGrillesBusConfiguration, client=False)
     else:
         ssl_context = ssl.SSLContext(protocol=ssl.PROTOCOL_TLS_SERVER)
 
-    ssl_context.verify_mode = ssl.VerifyMode.CERT_REQUIRED
+    # Use best commonly distributed encryption
     ssl_context.minimum_version = ssl.TLSVersion.TLSv1_3
     ssl_context.post_handshake_auth = True
 
+    # Certificate verification
+    ssl_context.check_hostname = True
+    ssl_context.verify_mode = ssl.VerifyMode.CERT_REQUIRED
+
     LOGGER.debug("Load web certificate %s" % configuration.cert_path)
     try:
-        ssl_context.load_verify_locations(capath=configuration.ca_path)
+        ssl_context.load_verify_locations(cafile=configuration.ca_path)
+        ca_certs = ssl_context.get_ca_certs()
+        print(ca_certs)
         ssl_context.load_cert_chain(configuration.private_cert_path, configuration.key_path)
     except FileNotFoundError:
         files = "%s or %s or %s" % (configuration.cert_path, configuration.key_path, configuration.ca_path)
