@@ -12,7 +12,7 @@ import pytz
 import os
 
 from dataclasses import dataclass
-from typing import List, Union
+from typing import List, Union, Optional
 
 import multibase
 import multihash
