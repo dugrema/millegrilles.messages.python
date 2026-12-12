@@ -255,7 +255,7 @@ class TestRoundtrips:
 
 class TestEchecFranc:
 
-    def test_hybride_sans_cle_mlkem(self):
+    def test_hybride_sans_cle_pqckey(self):
         priv_x, pub_x = _paire_classique(ALGO_X25519)
         pq_priv, pub_pq = _mlkem_pair(ALGO_MLKEM_768)
         sender = ed25519.Ed25519PrivateKey.generate()

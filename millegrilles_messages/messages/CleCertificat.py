@@ -20,31 +20,31 @@ from millegrilles_messages.messages.cle_entree import (
 
 class CleCertificat:
 
-    def __init__(self, private_key, enveloppe: EnveloppeCertificat, cle_x25519_privee: Optional[X25519PrivateKey] = None,
-                 cle_mlkem_privee: Optional[object] = None):
+    def __init__(self, private_key, enveloppe: EnveloppeCertificat, cle_xkey_privee: Optional[X25519PrivateKey] = None,
+                 cle_pqckey_privee: Optional[object] = None):
         self.__private_key = private_key
         self.__enveloppe = enveloppe
         # Cle privee de chiffrage independante (V2) — X25519 historiquement, mais
         # le format du fichier est generique (X25519/X448/P-384/P-521, PEM PKCS#8):
         # l'algorithme est detecte au chargement (`algo_cle_chiffrement`).
-        self.__cle_x25519_privee = cle_x25519_privee
+        self.__cle_xkey_privee = cle_xkey_privee
         self.__algo_cle_chiffrement: Optional[str] = None
-        if cle_x25519_privee is not None:
-            self.__algo_cle_chiffrement = algo_depuis_cle_privee(cle_x25519_privee)
-        self.__cle_mlkem_privee = cle_mlkem_privee  # Cle privee ML-KEM (entrees hybrides)
+        if cle_xkey_privee is not None:
+            self.__algo_cle_chiffrement = algo_depuis_cle_privee(cle_xkey_privee)
+        self.__cle_pqckey_privee = cle_pqckey_privee  # Cle privee ML-KEM (entrees hybrides)
 
     @staticmethod
     def from_pems(pem_key: Union[str, bytes], pem_certificat: Union[str, bytes], password: Union[str, bytes] = None,
-                  cle_x25519_privee: Optional[X25519PrivateKey] = None,
-                  cle_mlkem_privee: Optional[object] = None):
+                  cle_xkey_privee: Optional[X25519PrivateKey] = None,
+                  cle_pqckey_privee: Optional[object] = None):
         """
         Creer CleCertificat depuis des chaines PEM.
         :param pem_key: Ed25519 private key PEM (PKCS#8)
         :param pem_certificat: Certificate chain PEM
         :param password: Optional password for the private key
-        :param cle_x25519_privee: Cle privee de chiffrage independante V2 (X25519/X448/P-384/P-521 —
+        :param cle_xkey_privee: Cle privee de chiffrage independante V2 (X25519/X448/P-384/P-521 —
             l'algorithme est detecte depuis l'objet), optionnelle
-        :param cle_mlkem_privee: Cle privee ML-KEM (dechiffrement des entrees hybrides), optionnelle
+        :param cle_pqckey_privee: Cle privee ML-KEM (dechiffrement des entrees hybrides), optionnelle
         """
         if isinstance(pem_key, str):
             pem_key = pem_key.encode('utf-8')
@@ -59,22 +59,22 @@ class CleCertificat:
 
         enveloppe = EnveloppeCertificat.from_pem(pem_certificat)
 
-        return CleCertificat(private_key, enveloppe, cle_x25519_privee, cle_mlkem_privee=cle_mlkem_privee)
+        return CleCertificat(private_key, enveloppe, cle_xkey_privee, cle_pqckey_privee=cle_pqckey_privee)
 
     @staticmethod
     def from_files(path_key: pathlib.Path, path_certificat: Optional[pathlib.Path], path_password=None, password=None,
-                   path_x25519_key: Optional[pathlib.Path] = None,
-                   path_mlkem_key: Optional[pathlib.Path] = None):
+                   path_xkey_key: Optional[pathlib.Path] = None,
+                   path_pqckey_key: Optional[pathlib.Path] = None):
         """
         Creer CleCertificat depuis des fichiers.
         :param path_key: Key file, may include cert chain
         :param path_certificat: Optional - when None certificate must be included in key file
         :param path_password: Optional password file
         :param password: Optional password for the private key
-        :param path_x25519_key: Optional - chemin vers la cle privee de chiffrage independante
+        :param path_xkey_key: Optional - chemin vers la cle privee de chiffrage independante
             (V2, OID 1.2.3.4.7). Le format du PEM est generique: X25519, X448, P-384 ou
             P-521 — l'algorithme est detecte au chargement (nom du parametre heritage).
-        :param path_mlkem_key: Optional - chemin vers la cle privee ML-KEM (PEM PKCS#8),
+        :param path_pqckey_key: Optional - chemin vers la cle privee ML-KEM (PEM PKCS#8),
             necessaire au dechiffrement des entrees hybrides (X-PQC-Key).
         """
         if path_certificat and path_key != path_certificat:
@@ -100,23 +100,23 @@ class CleCertificat:
                 password = fichier.read()
 
         # Cle privee de chiffrage independante (V2) si disponible
-        cle_x25519_privee = None
-        if path_x25519_key is not None:
+        cle_xkey_privee = None
+        if path_xkey_key is not None:
             from cryptography.hazmat.primitives.serialization import load_pem_private_key
-            with open(path_x25519_key, 'rb') as xkey_file:
-                x25519_pem = xkey_file.read()
-            cle_x25519_privee = load_pem_private_key(x25519_pem, password=None)
+            with open(path_xkey_key, 'rb') as xkey_file:
+                xkey_pem = xkey_file.read()
+            cle_xkey_privee = load_pem_private_key(xkey_pem, password=None)
 
         # Cle privee ML-KEM (entrees hybrides) si disponible
-        cle_mlkem_privee = None
-        if path_mlkem_key is not None:
+        cle_pqckey_privee = None
+        if path_pqckey_key is not None:
             from cryptography.hazmat.primitives.serialization import load_pem_private_key
-            with open(path_mlkem_key, 'rb') as mlkem_file:
-                mlkem_pem = mlkem_file.read()
-            cle_mlkem_privee = load_pem_private_key(mlkem_pem, password=None)
+            with open(path_pqckey_key, 'rb') as pqckey_file:
+                pqckey_pem = pqckey_file.read()
+            cle_pqckey_privee = load_pem_private_key(pqckey_pem, password=None)
 
-        return CleCertificat.from_pems(cle, cert, password, cle_x25519_privee=cle_x25519_privee,
-                                       cle_mlkem_privee=cle_mlkem_privee)
+        return CleCertificat.from_pems(cle, cert, password, cle_xkey_privee=cle_xkey_privee,
+                                       cle_pqckey_privee=cle_pqckey_privee)
 
     def cle_correspondent(self):
         # Determiner format
@@ -159,7 +159,7 @@ class CleCertificat:
         """
         # Require independent encryption key — certificate must be re-issued with X extension.
         # This blocks v2 encryption for legacy certificates that don't have an independent key.
-        if self.__cle_x25519_privee is None:
+        if self.__cle_xkey_privee is None:
             raise ValueError(
                 "Chiffrage v2 bloque : le certificat emetteur n'a pas de cle de chiffrage independante. "
                 "Le certificat doit etre re-emis avec l'extension de cle de chiffrage (1.2.3.4.7). "
@@ -264,9 +264,9 @@ class CleCertificat:
 
     def private_x25519_bytes(self) -> Optional[bytes]:
         """Get the independent X25519 private key as PKCS#8 PEM. Returns None if no independent key."""
-        if self.__cle_x25519_privee is None:
+        if self.__cle_xkey_privee is None:
             return None
-        return self.__cle_x25519_privee.private_bytes(
+        return self.__cle_xkey_privee.private_bytes(
             encoding=Encoding.PEM,
             format=PrivateFormat.PKCS8,
             encryption_algorithm=NoEncryption()
@@ -278,8 +278,8 @@ class CleCertificat:
         Falls back to Ed25519-derived X25519 key for legacy compatibility.
         """
         # Return independent X25519 private key if available (v2)
-        if self.__cle_x25519_privee is not None:
-            return self.__cle_x25519_privee
+        if self.__cle_xkey_privee is not None:
+            return self.__cle_xkey_privee
 
         # Legacy: derive from Ed25519 private key (v1)
         if self.__private_key is not None:
@@ -304,12 +304,12 @@ class CleCertificat:
         or if the stored key uses another algorithm (X448/P-384/P-521 — utilisez
         `get_cles_privees_chiffrement()` pour le dispatch automatique).
         """
-        if self.__cle_x25519_privee is not None:
+        if self.__cle_xkey_privee is not None:
             if self.__algo_cle_chiffrement != 'x25519':
                 raise ValueError(
                     f"cle_entree: la cle de chiffrage chargee est en '{self.__algo_cle_chiffrement}' "
                     "(pas X25519) — utilisez get_cles_privees_chiffrement() pour le dispatch automatique")
-            return self.__cle_x25519_privee
+            return self.__cle_xkey_privee
 
         raise ValueError(
             "Cle X25519 independante non disponible. "
@@ -324,18 +324,18 @@ class CleCertificat:
 
     def get_cle_privee_chiffrement_strict(self):
         """Cle privee de chiffrage independante (tout algorithme), echec franc si absente."""
-        if self.__cle_x25519_privee is not None:
-            return self.__cle_x25519_privee
+        if self.__cle_xkey_privee is not None:
+            return self.__cle_xkey_privee
         raise ValueError(
             "Cle de chiffrage independante non disponible — le certificat doit porter "
             "l'extension X-Key (OID 1.2.3.4.7) et la cle privee correspondante doit etre chargee.")
 
     def get_private_mlkem_strict(self):
         """Cle privee ML-KEM (echec franc si absente — necessaire aux entrees hybrides)."""
-        if self.__cle_mlkem_privee is not None:
-            return self.__cle_mlkem_privee
+        if self.__cle_pqckey_privee is not None:
+            return self.__cle_pqckey_privee
         raise ValueError(
-            "Cle privee ML-KEM non chargee (MLKEM_PEM / path_mlkem_key) — "
+            "Cle privee ML-KEM non chargee (PQCKEY_PEM / path_pqckey_key) — "
             "le dechiffrement des entrees hybrides (X-PQC-Key) est impossible.")
 
     def get_cles_privees_chiffrement(self) -> ClesPriveesChiffrement:
@@ -345,7 +345,7 @@ class CleCertificat:
         from cryptography.hazmat.primitives.asymmetric import ec as _ec
 
         x25519 = x448 = p384 = p521 = None
-        cle = self.__cle_x25519_privee
+        cle = self.__cle_xkey_privee
         if cle is not None:
             algo = self.__algo_cle_chiffrement
             if algo == 'x25519':
@@ -358,7 +358,7 @@ class CleCertificat:
                 p521 = cle
 
         return ClesPriveesChiffrement(x25519=x25519, x448=x448, p384=p384, p521=p521,
-                                      mlkem=self.__cle_mlkem_privee)
+                                      mlkem=self.__cle_pqckey_privee)
 
     def __str__(self):
         return 'CleCertificat %s (CN=%s)' % (self.fingerprint, self.enveloppe.subject_common_name)

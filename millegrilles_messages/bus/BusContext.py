@@ -9,7 +9,7 @@ from asyncio import TaskGroup
 from typing import Optional, Union, Callable, Awaitable, Any
 from urllib.parse import urlparse
 
-from millegrilles_messages.bus.BusConfiguration import MilleGrillesBusConfiguration, resoudre_chemin_x25519
+from millegrilles_messages.bus.BusConfiguration import MilleGrillesBusConfiguration, resoudre_chemin_xkey
 from millegrilles_messages.bus.BusExceptions import ConfigurationFileError
 # from millegrilles_messages.bus.PikaConnector import MilleGrillesPikaConnector
 from millegrilles_messages.messages.CleCertificat import CleCertificat
@@ -387,12 +387,12 @@ def load_certificates(key_path: str, cert_path: str, ca_path: str, xkey_path=Non
     # Cle X25519 separee (V2) — resolution explicite puis conventions de nommage.
     # X-Key obligatoire (aligne sur MilleGrillesBusConfiguration — V1 dual-use
     # desactive): echec franc si absent, meme au reload HUP.
-    path_x25519_key = resoudre_chemin_x25519(key_path, xkey_path)
-    if path_x25519_key is None:
+    path_xkey_key = resoudre_chemin_xkey(key_path, xkey_path)
+    if path_xkey_key is None:
         raise FileNotFoundError(
             "XKey file not found — cle X25519 separee obligatoire (XKEY_PATH explicite "
             "ou <nom>.xkey.pem a cote du fichier de cle)")
-    clecert = CleCertificat.from_files(key_path, cert_path, path_x25519_key=path_x25519_key)
+    clecert = CleCertificat.from_files(key_path, cert_path, path_xkey_key=path_xkey_key)
     clecert.cle_correspondent()  # Ensures the cert/key match
     ca = EnveloppeCertificat.from_file(ca_path)
     idmg = ca.idmg

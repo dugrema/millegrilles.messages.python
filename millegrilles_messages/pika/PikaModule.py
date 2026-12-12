@@ -83,8 +83,8 @@ class PikaModule(MessagesModule):
 
         # Conserver clecert pour dechiffrage reponses (avec cle X25519 separee V2 si disponible)
         self.__clecert = CleCertificat.from_files(self.configuration.key_pem_path, self.configuration.cert_pem_path,
-                                                  path_x25519_key=self.configuration.xkey_pem_path,
-                                                  path_mlkem_key=self.configuration.mlkem_pem_path)
+                                                  path_xkey_key=self.configuration.xkey_pem_path,
+                                                  path_pqckey_key=self.configuration.pqckey_pem_path)
 
         # Creer reply-q, consumer
         if reply_res:
@@ -491,8 +491,8 @@ class PikaModuleProducer(MessageProducerFormatteur):
     def __init__(self, pika_module: PikaModule, enveloppe_ca: EnveloppeCertificat):
         configuration = pika_module.configuration
         clecert = CleCertificat.from_files(configuration.key_pem_path, configuration.cert_pem_path,
-                                           path_x25519_key=configuration.xkey_pem_path,
-                                           path_mlkem_key=configuration.mlkem_pem_path)
+                                           path_xkey_key=configuration.xkey_pem_path,
+                                           path_pqckey_key=configuration.pqckey_pem_path)
 
         super().__init__(pika_module, clecert, enveloppe_ca)
 

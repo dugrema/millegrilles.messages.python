@@ -231,7 +231,7 @@ class TestChiffrageV2Certificat:
         cles = ClesPriveesChiffrement(x25519=cle_x_dest, mlkem=cle_pq_dest)
         assert dechiffrer_cle_secrete_v2_auto(entry, cles, cle_ed_exp.public_key()) == secret
 
-    def test_dechiffrage_echoue_sans_cle_mlkem(self):
+    def test_dechiffrage_echoue_sans_cle_pqckey(self):
         # Echec franc: entree hybride adressee, aucune cle ML-KEM chargee.
         enveloppe_dest, cle_x_dest, _cle_pq = _enveloppe_avec(
             algo_x=ALGO_X25519, avec_pqc=ALGO_MLKEM_768)
@@ -241,8 +241,8 @@ class TestChiffrageV2Certificat:
         clecert = CleCertificat.from_pems(
             _pem_cle_privee(cle_ed_exp),
             enveloppe_dest.certificat_pem,
-            cle_x25519_privee=cle_x_dest,
-            # pas de cle_mlkem_privee
+            cle_xkey_privee=cle_x_dest,
+            # pas de cle_pqckey_privee
         )
         with pytest.raises(ValueError, match="ML-KEM"):
             clecert.dechiffrage_asymmetrique_v2(entry, cle_ed_exp.public_key())
@@ -265,7 +265,7 @@ class TestCleCertificatRuntime:
         pem_cert = cert.public_bytes(Encoding.PEM)
 
         clecert = CleCertificat.from_pems(_pem_cle_privee(cle_ed), pem_cert,
-                                          cle_x25519_privee=cle_x)
+                                          cle_xkey_privee=cle_x)
         assert clecert.algo_cle_chiffrement == ALGO_X25519
 
         # Entry wrappee pour ce certificat, dechiffree via CleCertificat.
@@ -282,7 +282,7 @@ class TestCleCertificatRuntime:
         pem_cert = cert.public_bytes(Encoding.PEM)
 
         clecert = CleCertificat.from_pems(_pem_cle_privee(cle_ed), pem_cert,
-                                          cle_x25519_privee=cle_x)
+                                          cle_xkey_privee=cle_x)
         assert clecert.algo_cle_chiffrement == ALGO_SECP384R1
 
         secret = b"\x33" * 32
@@ -294,7 +294,7 @@ class TestCleCertificatRuntime:
         with pytest.raises(ValueError, match="secp384r1"):
             clecert.get_private_x25519_strict()
 
-    def test_hybride_avec_cle_mlkem(self):
+    def test_hybride_avec_cle_pqckey(self):
         # Certificat hybride + CleCertificat portant les deux cles privees.
         cle_ed = ed25519.Ed25519PrivateKey.generate()
         cle_x = x25519.X25519PrivateKey.generate()
@@ -304,7 +304,7 @@ class TestCleCertificatRuntime:
 
         clecert = CleCertificat.from_pems(
             _pem_cle_privee(cle_ed), pem_cert,
-            cle_x25519_privee=cle_x, cle_mlkem_privee=cle_pq)
+            cle_xkey_privee=cle_x, cle_pqckey_privee=cle_pq)
 
         secret = b"\x77" * 32
         entry = clecert.chiffrage_asymmetrique_v2(secret, ["Test"])

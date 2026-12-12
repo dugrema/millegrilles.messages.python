@@ -30,7 +30,7 @@ cryptography 51.0.1 — une entree hybride mlkem-512 est rejetee franchement au
 dechiffrement; a l'emission, le repli classique-seul s'applique (avertissement).
 
 Le dechiffrement hybride est gere par tout destinataire possedant la cle privee
-ML-KEM correspondante (le KeyMaster la porte via MLKEMKEYFILE).
+ML-KEM correspondante (le KeyMaster la porte via PQCKEYFILE).
 """
 import base64
 import json
@@ -308,12 +308,12 @@ def kdf_classique(shared: bytes, eph_pub: bytes):
     return h
 
 
-def kdf_hybride(shared_mlkem: bytes, shared_x: bytes, enc_pqc: bytes, eph_pub: bytes) -> bytes:
+def kdf_hybride(shared_pqckey: bytes, shared_x: bytes, enc_pqc: bytes, eph_pub: bytes) -> bytes:
     """KDF hybride : `blake2s-256(mlkem_shared || x_shared || enc_pqc || ephPub)` (§9.2).
 
     Ordre de concaténation figé — identique au Rust `kdf_hybride`.
     """
-    return hacher_to_digest(shared_mlkem + shared_x + enc_pqc + eph_pub, "blake2s-256")
+    return hacher_to_digest(shared_pqckey + shared_x + enc_pqc + eph_pub, "blake2s-256")
 
 
 # ---------------------------------------------------------------------------
@@ -465,13 +465,13 @@ def chiffrer_cle_secrete_v2_hybride(
 
     # 3. Encapsulation ML-KEM.
     cle_pq_pub = _mlkem_public_key(pqc_algo, recipient_pq_pub_raw)
-    shared_mlkem, enc_pqc = cle_pq_pub.encapsulate()
+    shared_pqckey, enc_pqc = cle_pq_pub.encapsulate()
 
     # 5. Signature du payload -> keyId (couvre ephPub seulement).
     keyid = calculer_keyid(sender_ed25519_privee, domaines, eph_pub_raw)
 
     # 6. KDF hybride + 7. Random nonce + 8. Chiffrement.
-    chacha_key = kdf_hybride(shared_mlkem, shared_x, enc_pqc, eph_pub_raw)
+    chacha_key = kdf_hybride(shared_pqckey, shared_x, enc_pqc, eph_pub_raw)
     nonce = os.urandom(TAILLE_NONCE)  # Random nonce (D-004)
     ct = ChaCha20Poly1305(chacha_key).encrypt(nonce, cle_secrete, None)
 
@@ -662,7 +662,7 @@ def _valider_entree_commune(entry: CleEntreeV2, cle_ed25519_duv: Ed25519PublicKe
 # Dechiffrement hybride (§9.3) — ECDH classique + decapsulation ML-KEM
 # ---------------------------------------------------------------------------
 
-def algo_depuis_cle_privee_mlkem(cle_mlkem_privee) -> Optional[str]:
+def algo_depuis_cle_privee_mlkem(cle_pqckey_privee) -> Optional[str]:
     """Detecte le parametre ML-KEM (nom fil) d'une cle privee ML-KEM."""
     if not MLKEM_DISPONIBLE:
         return None
@@ -671,7 +671,7 @@ def algo_depuis_cle_privee_mlkem(cle_mlkem_privee) -> Optional[str]:
         (ALGO_MLKEM_768, "MLKEM768PrivateKey"),
         (ALGO_MLKEM_1024, "MLKEM1024PrivateKey"),
     ):
-        if hasattr(_mlkem, classe) and isinstance(cle_mlkem_privee, getattr(_mlkem, classe)):
+        if hasattr(_mlkem, classe) and isinstance(cle_pqckey_privee, getattr(_mlkem, classe)):
             return nom
     return None
 
@@ -679,7 +679,7 @@ def algo_depuis_cle_privee_mlkem(cle_mlkem_privee) -> Optional[str]:
 def dechiffrer_cle_secrete_v2_hybride(
     entry: CleEntreeV2,
     recipient_x_privee,
-    cle_mlkem_privee,
+    cle_pqckey_privee,
     cle_ed25519_duv: Ed25519PublicKey,
 ) -> bytes:
     """Dechiffre une entree V2 HYBRIDE avec la cle privee classique du destinataire
@@ -696,14 +696,14 @@ def dechiffrer_cle_secrete_v2_hybride(
         raise ValueError(f"cle_entree: algorithme PQC inconnu '{pqc_algo}'")
 
     # Cle privee ML-KEM du bon parametre (echec franc sinon — pas de repli).
-    algo_mlkem = algo_depuis_cle_privee_mlkem(cle_mlkem_privee)
-    if algo_mlkem is None:
+    algo_pqckey = algo_depuis_cle_privee_mlkem(cle_pqckey_privee)
+    if algo_pqckey is None:
         raise ValueError(
             "cle_entree: cle privee ML-KEM requise pour cette entree hybride mais aucune "
             "cle ML-KEM chargee (ou module mlkem indisponible — cryptography 45+)")
-    if algo_mlkem != pqc_algo:
+    if algo_pqckey != pqc_algo:
         raise ValueError(
-            f"cle_entree: entree hybride en '{pqc_algo}' mais cle privee ML-KEM en '{algo_mlkem}'")
+            f"cle_entree: entree hybride en '{pqc_algo}' mais cle privee ML-KEM en '{algo_pqckey}'")
 
     algo_privee = algo_depuis_cle_privee(recipient_x_privee)
     if algo_privee != algo:
@@ -712,11 +712,11 @@ def dechiffrer_cle_secrete_v2_hybride(
 
     # 1. Decapsulation ML-KEM + ECDH classique.
     enc_pqc = b64url_decode(entry["pqcEncPub"])
-    shared_mlkem = cle_mlkem_privee.decapsulate(enc_pqc)
+    shared_pqckey = cle_pqckey_privee.decapsulate(enc_pqc)
     shared_x = _ecdH_shared(algo, recipient_x_privee, eph_pub_raw)
 
     # 2. KDF hybride + dechiffrement.
-    chacha_key = kdf_hybride(shared_mlkem, shared_x, enc_pqc, eph_pub_raw)
+    chacha_key = kdf_hybride(shared_pqckey, shared_x, enc_pqc, eph_pub_raw)
     plaintext = ChaCha20Poly1305(chacha_key).decrypt(nonce, ct, None)
     assert len(plaintext) == TAILLE_CLE_SECRETE, "cle secrete dechiffree de taille inattendue"
     return plaintext
@@ -745,7 +745,7 @@ class ClesPriveesChiffrement:
             ALGO_SECP521R1: self.p521,
         }.get(algo)
 
-    def algo_mlkem(self) -> Optional[str]:
+    def algo_pqckey(self) -> Optional[str]:
         """Parametre ML-KEM de la cle privee chargee (None si absente)."""
         if self.mlkem is None:
             return None
@@ -776,21 +776,21 @@ def dechiffrer_cle_secrete_v2_auto(
             raise ValueError(
                 f"cle_entree: entree hybride '{algo}+{pqc_algo}' adressee a ce destinataire mais "
                 f"aucune cle privee {algo} chargee — dechiffrement impossible (echec franc)")
-        cle_mlkem = cles_privees.mlkem
-        if cle_mlkem is None:
+        cle_pqckey = cles_privees.mlkem
+        if cle_pqckey is None:
             raise ValueError(
                 f"cle_entree: entree hybride '{algo}+{pqc_algo}' adressee a ce destinataire mais "
-                "aucune cle privee ML-KEM chargee (MLKEM_PEM) — dechiffrement impossible (echec franc)")
-        algo_mlkem = algo_depuis_cle_privee_mlkem(cle_mlkem)
-        if algo_mlkem != pqc_algo:
+                "aucune cle privee ML-KEM chargee (PQCKEY_PEM) — dechiffrement impossible (echec franc)")
+        algo_pqckey = algo_depuis_cle_privee_mlkem(cle_pqckey)
+        if algo_pqckey != pqc_algo:
             raise ValueError(
                 f"cle_entree: entree hybride en '{pqc_algo}' mais cle privee ML-KEM en "
-                f"'{algo_mlkem}' — dechiffrement impossible (echec franc)")
+                f"'{algo_pqckey}' — dechiffrement impossible (echec franc)")
 
         enc_pqc = b64url_decode(entry["pqcEncPub"])
-        shared_mlkem = cle_mlkem.decapsulate(enc_pqc)
+        shared_pqckey = cle_pqckey.decapsulate(enc_pqc)
         shared_x = _ecdH_shared(algo, cle_x_privee, eph_pub_raw)
-        chacha_key = kdf_hybride(shared_mlkem, shared_x, enc_pqc, eph_pub_raw)
+        chacha_key = kdf_hybride(shared_pqckey, shared_x, enc_pqc, eph_pub_raw)
     else:
         cle_x_privee = cles_privees.privee_pour_algo(algo)
         if cle_x_privee is None:

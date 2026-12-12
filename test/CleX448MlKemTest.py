@@ -353,10 +353,10 @@ class TestMLKEM1024Generation:
         # ML-KEM-1024
         mlkem_priv = mlkem.MLKEM1024PrivateKey.generate()
         mlkem_bob = mlkem.MLKEM1024PrivateKey.generate()
-        shared_mlkem, _ = mlkem_priv.public_key().encapsulate()
-        assert len(shared_mlkem) == TAILLE_SS_MLKEM  # 32 bytes
+        shared_pqckey, _ = mlkem_priv.public_key().encapsulate()
+        assert len(shared_pqckey) == TAILLE_SS_MLKEM  # 32 bytes
 
-        assert shared_x448 != shared_mlkem
+        assert shared_x448 != shared_pqckey
 
 
 class TestMLKEM1024Serialization:
@@ -536,7 +536,7 @@ class CleSecreteHybridePython:
     """
     x448_private_key: bytes
     x448_public_key: bytes
-    mlkem_private_key_pem: bytes
+    pqckey_private_key_pem: bytes
     mlkem_public_key_raw: bytes
     chacha_key: bytes
 
@@ -544,9 +544,9 @@ class CleSecreteHybridePython:
         """
         Format de serialisation binaire compact (identique au Rust):
 
-        [x448_private: 56][pem_len: 4 LE][mlkem_pem: var][x448_public: 56][mlkem_pub: 1568]
+        [x448_private: 56][pem_len: 4 LE][pqckey_pem: var][x448_public: 56][mlkem_pub: 1568]
         """
-        pem_bytes = self.mlkem_private_key_pem
+        pem_bytes = self.pqckey_private_key_pem
         total = 56 + 4 + len(pem_bytes) + 56 + TAILLE_PUB_MLKEM1024
         out = bytearray(total)
         offset = 0
@@ -578,7 +578,7 @@ class CleSecreteHybridePython:
         pem_len = int.from_bytes(data[offset:offset + 4], 'little')
         offset += 4
 
-        mlkem_pem = data[offset:offset + pem_len]
+        pqckey_pem = data[offset:offset + pem_len]
         offset += pem_len
 
         x448_pub = data[offset:offset + 56]
@@ -593,7 +593,7 @@ class CleSecreteHybridePython:
         return cls(
             x448_private_key=x448_priv,
             x448_public_key=x448_pub,
-            mlkem_private_key_pem=mlkem_pem,
+            pqckey_private_key_pem=pqckey_pem,
             mlkem_public_key_raw=mlkem_pub,
             chacha_key=chacha_key,
         )
@@ -613,7 +613,7 @@ class TestCleSecreteHybride:
         x448_priv_raw = _x448_priv_raw(x448_priv)
         x448_pub_raw = _x448_pub_raw(x448_pub)
 
-        mlkem_pem = mlkem_priv.private_bytes(
+        pqckey_pem = mlkem_priv.private_bytes(
             encoding=serialization.Encoding.PEM,
             format=serialization.PrivateFormat.PKCS8,
             encryption_algorithm=serialization.NoEncryption(),
@@ -625,7 +625,7 @@ class TestCleSecreteHybride:
         return CleSecreteHybridePython(
             x448_private_key=x448_priv_raw,
             x448_public_key=x448_pub_raw,
-            mlkem_private_key_pem=mlkem_pem,
+            pqckey_private_key_pem=pqckey_pem,
             mlkem_public_key_raw=mlkem_pub_raw,
             chacha_key=chacha_key,
         )
@@ -638,7 +638,7 @@ class TestCleSecreteHybride:
 
         assert hybride.x448_private_key == restaure.x448_private_key
         assert hybride.x448_public_key == restaure.x448_public_key
-        assert hybride.mlkem_private_key_pem == restaure.mlkem_private_key_pem
+        assert hybride.pqckey_private_key_pem == restaure.pqckey_private_key_pem
         assert hybride.mlkem_public_key_raw == restaure.mlkem_public_key_raw
         assert hybride.chacha_key == restaure.chacha_key
 
@@ -648,7 +648,7 @@ class TestCleSecreteHybride:
         serialise = hybride.serialiser()
 
         # 56 + 4 + pem_len + 56 + 1568
-        expected_len = 56 + 4 + len(hybride.mlkem_private_key_pem) + 56 + TAILLE_PUB_MLKEM1024
+        expected_len = 56 + 4 + len(hybride.pqckey_private_key_pem) + 56 + TAILLE_PUB_MLKEM1024
         assert len(serialise) == expected_len
 
     def test_hybride_chacha_key_deterministe(self):
@@ -683,7 +683,7 @@ class TestCleSecreteHybride:
 
         # Recharger la cle privee ML-KEM depuis la PEM
         loaded_mlkem_priv = serialization.load_pem_private_key(
-            restaure.mlkem_private_key_pem, password=None
+            restaure.pqckey_private_key_pem, password=None
         )
         assert isinstance(loaded_mlkem_priv, mlkem.MLKEM1024PrivateKey)
 
@@ -821,17 +821,17 @@ class TestSecretProduction:
         assert shared_x448_alice == shared_x448_bob
 
         # ML-KEM: Alice encapsule avec la cle PUBLIQUE de Bob
-        shared_mlkem_alice, ct = mlkem_bob.public_key().encapsulate()
-        shared_mlkem_bob = mlkem_bob.decapsulate(ct)
-        assert shared_mlkem_alice == shared_mlkem_bob
+        shared_pqckey_alice, ct = mlkem_bob.public_key().encapsulate()
+        shared_pqckey_bob = mlkem_bob.decapsulate(ct)
+        assert shared_pqckey_alice == shared_pqckey_bob
 
         # Les deux secrets sont independants (tailles differentes)
         assert len(shared_x448_alice) == TAILLE_PRIV_X448  # 56 bytes
-        assert len(shared_mlkem_alice) == TAILLE_SS_MLKEM  # 32 bytes
+        assert len(shared_pqckey_alice) == TAILLE_SS_MLKEM  # 32 bytes
 
         # Verification: les deux secrets sont non nuls
         assert any(b != 0 for b in shared_x448_alice)
-        assert any(b != 0 for b in shared_mlkem_alice)
+        assert any(b != 0 for b in shared_pqckey_alice)
 
     def test_interop_simulation_rust(self):
         """Simulation d'interop Python <-> Rust:
@@ -850,7 +850,7 @@ class TestSecretProduction:
         rust_mlkem_priv = mlkem.MLKEM1024PrivateKey.generate()
 
         rust_x448_priv_raw = _x448_priv_raw(rust_x448_priv)
-        rust_mlkem_pem = rust_mlkem_priv.private_bytes(
+        rust_pqckey_pem = rust_mlkem_priv.private_bytes(
             encoding=serialization.Encoding.PEM,
             format=serialization.PrivateFormat.PKCS8,
             encryption_algorithm=serialization.NoEncryption(),
@@ -860,18 +860,18 @@ class TestSecretProduction:
 
         # Verification: tailles Rust
         assert len(rust_x448_priv_raw) == 56
-        assert len(rust_mlkem_pem) >= 70
+        assert len(rust_pqckey_pem) >= 70
         assert len(rust_x448_pub) == 56
         assert len(rust_mlkem_pub) == 1568
 
         # Cote Python: chargement a partir des formats Rust
         py_x448_priv = x448.X448PrivateKey.from_private_bytes(rust_x448_priv_raw)
-        py_mlkem_priv = serialization.load_pem_private_key(rust_mlkem_pem, password=None)
+        py_mlkem_priv = serialization.load_pem_private_key(rust_pqckey_pem, password=None)
 
         # Verification: les clefs chargees produisent le meme comportement
         shared_x448 = py_x448_priv.exchange(rust_x448_priv.public_key())
         assert len(shared_x448) == 56
 
-        shared_mlkem, ct = py_mlkem_priv.public_key().encapsulate()
+        shared_pqckey, ct = py_mlkem_priv.public_key().encapsulate()
         dec = py_mlkem_priv.decapsulate(ct)
-        assert shared_mlkem == dec
+        assert shared_pqckey == dec

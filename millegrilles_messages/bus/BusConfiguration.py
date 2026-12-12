@@ -14,7 +14,7 @@ ENV_CERT_PATH = 'CERT_PATH'
 ENV_KEY_PATH = 'KEY_PATH'
 ENV_CA_PATH = 'CA_PATH'
 ENV_XKEY_PATH = 'XKEY_PATH'
-ENV_MLKEM_PATH = 'MLKEM_PATH'
+ENV_PQCKEY_PATH = 'PQCKEY_PATH'
 ENV_MQ_HOSTNAME = 'MQ_HOSTNAME'
 ENV_MQ_PORT = 'MQ_PORT'
 ENV_MTLS_PORT = 'MTLS_PORT'
@@ -34,13 +34,13 @@ DEFAULT_MTLS_PORT=444
 # Convention de montage docker pour la cle X25519 separee (cles V2, OID 1.2.3.4.7)
 DOCKER_XKEY_PATH = pathlib.Path('/run/secrets/xkey.pem')
 # Convention de montage docker pour la cle privee ML-KEM (entrees hybrides, OID 1.2.3.4.8)
-DOCKER_MLKEM_PATH = pathlib.Path('/run/secrets/mlkem.pem')
+DOCKER_PQCKEY_PATH = pathlib.Path('/run/secrets/mlkem.pem')
 
 
 LOGGER = logging.getLogger(__name__)
 
 
-def resoudre_chemin_x25519(key_path: Optional[Union[str, pathlib.Path]],
+def resoudre_chemin_xkey(key_path: Optional[Union[str, pathlib.Path]],
                            xkey_path: Optional[Union[str, pathlib.Path]] = None) -> Optional[pathlib.Path]:
     """
     Resoudre le chemin de la cle privee X25519 separee (architecture V2 cles).
@@ -77,21 +77,21 @@ def resoudre_chemin_x25519(key_path: Optional[Union[str, pathlib.Path]],
     return None
 
 
-def resoudre_chemin_mlkem(key_path: Optional[Union[str, pathlib.Path]],
-                          mlkem_path: Optional[Union[str, pathlib.Path]] = None) -> Optional[pathlib.Path]:
+def resoudre_chemin_pqckey(key_path: Optional[Union[str, pathlib.Path]],
+                          pqckey_path: Optional[Union[str, pathlib.Path]] = None) -> Optional[pathlib.Path]:
     """
     Resoudre le chemin de la cle privee ML-KEM (entrees hybrides V2, OID 1.2.3.4.8).
 
-    Ordre de resolution (miroir de `resoudre_chemin_x25519`):
-    1. `mlkem_path` explicite (ex: variable d'environnement MLKEM_PATH) s'il existe.
+    Ordre de resolution (miroir de `resoudre_chemin_xkey`):
+    1. `pqckey_path` explicite (ex: variable d'environnement PQCKEY_PATH) s'il existe.
     2. Convention stem: cote du fichier de cle — name.pem -> name.mlkem.pem.
     3. Montage docker standard /run/secrets/mlkem.pem s'il existe.
 
     Retourne None si aucune cle ML-KEM n'est trouvee (le dechiffrement des
     entrees hybrides sera alors impossible — echec franc a la reception).
     """
-    if mlkem_path:
-        p = pathlib.Path(mlkem_path)
+    if pqckey_path:
+        p = pathlib.Path(pqckey_path)
         if p.exists():
             return p
 
@@ -102,12 +102,12 @@ def resoudre_chemin_mlkem(key_path: Optional[Union[str, pathlib.Path]],
             base_name = key_stem[:-4]
         else:
             base_name = key_stem
-        mlkem_candidate = key_path.parent / f"{base_name}.mlkem.pem"
-        if mlkem_candidate.exists():
-            return mlkem_candidate
+        pqckey_candidate = key_path.parent / f"{base_name}.mlkem.pem"
+        if pqckey_candidate.exists():
+            return pqckey_candidate
 
-    if DOCKER_MLKEM_PATH.exists():
-        return DOCKER_MLKEM_PATH
+    if DOCKER_PQCKEY_PATH.exists():
+        return DOCKER_PQCKEY_PATH
 
     return None
 
@@ -119,7 +119,7 @@ class MilleGrillesBusConfiguration:
         self.key_path: pathlib.Path = pathlib.Path(DEFAULT_KEY)             # Can be combined key/cert
         self.ca_path: pathlib.Path = pathlib.Path(DEFAULT_CA)
         self.xkey_path: Optional[pathlib.Path] = pathlib.Path(DEFAULT_XKEY)                       # Cle X25519 separee (V2)
-        self.mlkem_path: Optional[pathlib.Path] = None                                            # Cle privee ML-KEM (hybrides, optionnelle)
+        self.pqckey_path: Optional[pathlib.Path] = None                                            # Cle privee ML-KEM (hybrides, optionnelle)
         self.mq_hostname = DEFAULT_MQ_HOSTNAME
         self.mq_port = DEFAULT_MQ_PORT
         self.mtls_port = DEFAULT_MTLS_PORT
@@ -140,8 +140,8 @@ class MilleGrillesBusConfiguration:
         self.key_path = MilleGrillesBusConfiguration.__load_path(os.environ.get(ENV_KEY_PATH)) or self.key_path
         self.ca_path = MilleGrillesBusConfiguration.__load_path(os.environ.get(ENV_CA_PATH)) or self.ca_path
         self.xkey_path = MilleGrillesBusConfiguration.__load_path(os.environ.get(ENV_XKEY_PATH)) or self.xkey_path
-        mlkem_env = MilleGrillesBusConfiguration.__load_path(os.environ.get(ENV_MLKEM_PATH))
-        self.mlkem_path = mlkem_env or self.mlkem_path or resoudre_chemin_mlkem(self.key_path)
+        pqckey_env = MilleGrillesBusConfiguration.__load_path(os.environ.get(ENV_PQCKEY_PATH))
+        self.pqckey_path = pqckey_env or self.pqckey_path or resoudre_chemin_pqckey(self.key_path)
         self.mq_hostname = os.environ.get(ENV_MQ_HOSTNAME) or self.mq_hostname
         self.redis_hostname = os.environ.get(ENV_REDIS_HOSTNAME) or self.redis_hostname
         self.redis_username = os.environ.get(ENV_REDIS_USERNAME) or self.redis_username
@@ -190,8 +190,8 @@ class MilleGrillesBusConfiguration:
         if not self.xkey_path or not os.path.exists(self.xkey_path) or not os.path.isfile(self.xkey_path):
             raise FileNotFoundError(f"XKey file not found at path {self.xkey_path}")
 
-        clecert = CleCertificat.from_files(key_path, cert_path, path_x25519_key=self.xkey_path,
-                                           path_mlkem_key=self.mlkem_path)
+        clecert = CleCertificat.from_files(key_path, cert_path, path_xkey_key=self.xkey_path,
+                                           path_pqckey_key=self.pqckey_path)
         clecert.cle_correspondent()  # Ensures the cert/key match
         ca = EnveloppeCertificat.from_file(ca_path)
         idmg = ca.idmg
