@@ -26,10 +26,7 @@ from typing import Optional, Union
 from millegrilles_messages.messages.Hachage import Hacheur
 from millegrilles_messages.messages.EnveloppeCertificat import EnveloppeCertificat
 from millegrilles_messages.messages.cle_entree import (
-    CLE_ENTREE_VERSION,
-    ALGO_X25519,
-    est_hybride,
-    dechiffrer_cle_secrete_v2,
+    dechiffrer_cle_secrete_v2_auto,
 )
 from millegrilles_messages.chiffrage.ChiffrageUtils import generer_info_chiffrage
 
@@ -248,20 +245,15 @@ class DecipherMgs4:
         if cles_v2 and fingerprint in cles_v2:
             entry = cles_v2[fingerprint]
 
-            if entry.get('version') != CLE_ENTREE_VERSION:
-                raise ValueError("cle_entree: version d'entree de cle inattendue (%s)" % entry.get('version'))
-            if est_hybride(entry):
-                # Les entrees hybrides (ML-KEM) sont dechiffrees exclusivement par le KeyMaster.
-                raise ValueError("cle_entree: entree hybride PQC non supportee cote service Python")
-            if entry.get('encAlgo') != ALGO_X25519:
-                # X448 est reserve aux cles de backup (D-012) — les services n'ont pas cette cle.
-                raise ValueError("cle_entree: algorithme d'entree V2 '%s' non supporte cote service" % entry.get('encAlgo'))
             if sender_ed25519_pub is None:
                 raise ValueError("cle_entree: cle publique Ed25519 de l'emetteur requise pour verifier le keyId")
 
-            # Cle X25519 independante obligatoire — pas de repli sur la cle derivee d'Ed25519.
-            cle_privee_x25519 = clecert.get_private_x25519_strict()
-            cle_secrete = dechiffrer_cle_secrete_v2(entry, cle_privee_x25519, sender_ed25519_pub)
+            # Dispatch automatique par type de cle (encAlgo + pqcEncAlgo):
+            # X25519, X448, P-384, P-521, hybride ML-KEM. Echec franc si la cle
+            # privee requise n'est pas chargee (exigence 2026-12-11 — jamais de
+            # passthrough silencieux ni de repli).
+            cles_privees = clecert.get_cles_privees_chiffrement()
+            cle_secrete = dechiffrer_cle_secrete_v2_auto(entry, cles_privees, sender_ed25519_pub)
             return DecipherMgs4.from_info_with_key(cle_secrete, info_dechiffrage)
 
         # --- Wrap legacy V1: prefer fingerprint-specific key, fall back to generic 'cle' ---

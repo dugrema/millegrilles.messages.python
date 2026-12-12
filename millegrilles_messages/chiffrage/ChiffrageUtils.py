@@ -1,13 +1,17 @@
+import logging
+
 import multibase
 
 from typing import Optional, Union
 from cryptography.hazmat.primitives.asymmetric import ed25519
 
 from millegrilles_messages.messages.Hachage import hacher_to_digest
-from millegrilles_messages.messages.EnveloppeCertificat import EnveloppeCertificat, ALGO_X25519 as ALGO_EXT_X25519
+from millegrilles_messages.messages.EnveloppeCertificat import EnveloppeCertificat
 from millegrilles_messages.messages.Ed25519Utils import chiffrer_cle_ed25519
-from millegrilles_messages.messages.cle_entree import chiffrer_cle_secrete_v2, TAILLE_CLE_SECRETE
+from millegrilles_messages.messages.cle_entree import TAILLE_CLE_SECRETE
 from millegrilles_messages.messages.FormatteurMessages import preparer_message_bytes
+
+LOGGER = logging.getLogger(__name__)
 
 # D-026/D-027 — le wrap legacy V1 dual-use (Ed25519 -> X25519 derivee) est
 # DESACTIVE cote emetteur, aligne sur Rust chiffrage_cles.rs::chiffrer_cles_v2
@@ -47,22 +51,37 @@ def _entree_v2_ou_none(enveloppe: EnveloppeCertificat, cle_secrete: bytes,
     """
     Tenter de produire une entree V2 canonique (cle_entree.py) pour un destinataire.
 
-    Aligne sur le dispatch Rust `chiffrer_cles_v2` (D-027):
-    - Certificat avec extension X-Key (OID 1.2.3.4.7) algorithme X25519 -> entree V2.
-    - Certificat sans extension (pre-V2), X448 (backup seulement, D-012), cle secrete
-      de taille inattendue ou pas de cle de signature emetteur -> None (wrap legacy).
+    Aligne sur le dispatch Rust `chiffrer_cles_v2` (D-027) avec selection
+    automatique d'apres les extensions du certificat (docs/key_handling.md §3.7):
+    - X-Key (OID 1.2.3.4.7): X25519, X448, P-384 ou P-521 → entree V2 classique.
+    - X-PQC-Key (OID 1.2.3.4.8) presente → entree hybride (ECDH + ML-KEM).
+    - Certificat sans extension (pre-V2), cle secrete de taille inattendue ou
+      pas de cle de signature emetteur → None (wrap legacy).
     """
     if sender_ed25519_privee is None or domaines is None:
         return None
     if len(cle_secrete) != TAILLE_CLE_SECRETE:
         return None
     try:
-        result = enveloppe.get_encryption_public_key_from_cert()
+        plan = enveloppe.get_plan_chiffrage()  # ValueError si pas de X-Key (D-029)
     except ValueError:
         return None  # Certificat pre-V2 (pas d'extension X-Key) — wrap legacy (D-026)
-    if not result.est_classique or result.algo_id != ALGO_EXT_X25519:
-        return None  # X448: backup seulement (D-012) — wrap legacy
-    return chiffrer_cle_secrete_v2(cle_secrete, result.cle_publique, sender_ed25519_privee, domaines)
+
+    from millegrilles_messages.messages.cle_entree import (
+        MlkemIndisponibleError, chiffrer_cle_secrete_v2_depuis_plan,
+    )
+    try:
+        return chiffrer_cle_secrete_v2_depuis_plan(
+            cle_secrete, plan, sender_ed25519_privee, domaines)
+    except MlkemIndisponibleError as e:
+        # Exception approuvee (2026-12-11): PQC indisponible → repli
+        # classique-seul avec avertissement. Jamais de repli au dechiffrement.
+        LOGGER.warning(
+            "_entree_v2_ou_none: PQC indisponible (%s) — repli classique-seul (%s) pour %s",
+            e, plan.algo_classique, enveloppe.fingerprint)
+        plan = enveloppe.get_plan_chiffrage(hybride=False)
+        return chiffrer_cle_secrete_v2_depuis_plan(
+            cle_secrete, plan, sender_ed25519_privee, domaines)
 
 
 def generer_info_chiffrage(cle_secrete: bytes, iv: Optional[bytes], tag: Optional[bytes], header: Optional[bytes],
