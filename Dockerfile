@@ -32,7 +32,7 @@ RUN pip3 install setuptools && \
 FROM stage1
 
 COPY . $BUILD_FOLDER
-RUN python3 ./setup.py install
+RUN pip install .
 
 WORKDIR /opt/millegrilles/dist
 
