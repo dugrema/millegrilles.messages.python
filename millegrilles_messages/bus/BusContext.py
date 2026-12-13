@@ -369,9 +369,10 @@ def _load_ssl_context(configuration: MilleGrillesBusConfiguration, client=False)
     ssl_context.post_handshake_auth = True
 
     # Certificate verification
-    ssl_context.check_hostname = True
-    # ssl_context.verify_mode = ssl.VerifyMode.CERT_REQUIRED
-    ssl_context.verify_mode = ssl.VerifyMode.CERT_OPTIONAL
+    # ssl_context.check_hostname = True
+    ssl_context.check_hostname = False
+    ssl_context.verify_mode = ssl.VerifyMode.CERT_REQUIRED
+    # ssl_context.verify_mode = ssl.VerifyMode.CERT_OPTIONAL
 
     LOGGER.debug(f"Load web certificate CA {configuration.ca_path}, cert {configuration.cert_path}, key {configuration.key_path}")
     try:
