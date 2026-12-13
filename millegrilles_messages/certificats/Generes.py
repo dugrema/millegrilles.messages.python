@@ -9,16 +9,33 @@ from ipaddress import IPv4Address, IPv6Address
 from typing import Optional, Union
 
 from cryptography import x509
+from cryptography.x509 import ExtensionNotFound
 from cryptography.x509.base import CertificateBuilder, CertificateSigningRequestBuilder, CertificateSigningRequest
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
+from cryptography.hazmat.primitives.asymmetric.x448 import X448PrivateKey
 
 from millegrilles_messages.certificats import Extensions
 from millegrilles_messages.messages.EnveloppeCertificat import EnveloppeCertificat
 from millegrilles_messages.messages.CleCertificat import CleCertificat
+from millegrilles_messages.messages.cle_entree import (
+    ALGO_X25519, ALGO_X448, ALGO_SECP384R1, ALGO_SECP521R1,
+    ALGORITHMES_CLASSIQUES, NOM_VERS_CODE_X, CODE_VERS_NOM_X,
+    TAILLE_PUB_X25519, TAILLE_PUB_X448, TAILLE_PUB_SECP384R1, TAILLE_PUB_SECP521R1,
+    cle_publique_brute, algo_depuis_cle_privee,
+)
+
+# Taille de la cle publique brute (format extension X-Key) par algorithme
+TAILLE_PUB_X_KEY = {
+    ALGO_X25519: TAILLE_PUB_X25519,
+    ALGO_X448: TAILLE_PUB_X448,
+    ALGO_SECP384R1: TAILLE_PUB_SECP384R1,
+    ALGO_SECP521R1: TAILLE_PUB_SECP521R1,
+}
 
 DELTA_INITIAL = datetime.timedelta(seconds=20)  # Initialiser a 20 secondes avant temps courant
 ONE_DAY = datetime.timedelta(hours=2)
@@ -113,13 +130,15 @@ class EnveloppeCsr:
             critical=False
         )
 
-        # Copy X25519 encryption key extension from CSR (if present)
+        # Copy X-Key encryption key extension from CSR (if present) with strict validation
         try:
-            from millegrilles_messages.certificats.Extensions import ENC_X25519_OID
-            x25519_ext = self.__csr_request.extensions.get_extension_for_oid(ENC_X25519_OID)
-            builder = builder.add_extension(x25519_ext.value, critical=False)
-        except Exception:
-            pass  # No X25519 extension in CSR (legacy)
+            x_key_ext = self.__csr_request.extensions.get_extension_for_oid(Extensions.OID_X_KEY)
+        except ExtensionNotFound:
+            x_key_ext = None  # No X-Key extension in CSR (legacy)
+
+        if x_key_ext is not None:
+            valider_valeur_extension_x_key(bytes(x_key_ext.value.value))
+            builder = builder.add_extension(x_key_ext.value, critical=False)
 
         if cle_signature.enveloppe.is_root_ca is False:
             chaine = cle_signature.enveloppe.chaine_pem()
@@ -137,11 +156,23 @@ class CleCsrGenere:
         self.__enveloppe_csr = EnveloppeCsr(csr_request)
         self.__cle_privee = cle_privee
         self.__password = password
-        self.__cle_x25519_privee = cle_x25519_privee  # Independent X25519 private key for v2 encryption
+        # Cle privee de chiffrage independante (V2) — nom hérité: le format est
+        # generique (X25519/X448/P-384/P-521), algo detecte au chargement.
+        self.__cle_x25519_privee = cle_x25519_privee
 
     @staticmethod
     def build(cn: str, idmg: Optional[str] = None, builder: Optional[CertificateSigningRequestBuilder] = None, generer_password=False,
-              type_genere=TypeGenere.ED25519, keysize=2048, generer_x25519=False):
+              type_genere=TypeGenere.ED25519, keysize=2048, generer_x25519=False,
+              algo_classique: Optional[str] = None):
+
+        # Determine l'algorithme de la cle de chiffrage (extension X-Key).
+        # `generer_x25519` est un alias deprecated de `algo_classique='x25519'`.
+        if algo_classique is None:
+            algo_classique = ALGO_X25519 if generer_x25519 else None
+        elif generer_x25519 and algo_classique != ALGO_X25519:
+            raise ValueError("CleCsrGenere.build: parametres incoherents — generer_x25519=True avec algo_classique='%s'" % algo_classique)
+        if algo_classique is not None and algo_classique not in ALGORITHMES_CLASSIQUES:
+            raise ValueError("CleCsrGenere.build: algo_classique inconnu '%s' — valeurs supportees: %s" % (algo_classique, ', '.join(ALGORITHMES_CLASSIQUES)))
 
         if builder is None:
             builder = CertificateSigningRequestBuilder()
@@ -163,15 +194,15 @@ class CleCsrGenere:
             subject.append(x509.NameAttribute(x509.name.NameOID.ORGANIZATION_NAME, idmg))
         builder = builder.subject_name(x509.Name(subject))
 
-        # Generate independent X25519 encryption key if requested
-        cle_x25519_privee = None
-        if generer_x25519:
-            cle_x25519_privee = generer_cle_x25519()
-            builder = ajouter_cle_x25519_csr(builder, cle_x25519_privee)
+        # Generate independent encryption key (X-Key extension) if requested
+        cle_xkey_privee = None
+        if algo_classique is not None:
+            cle_xkey_privee = generer_cle_chiffrement(algo_classique)
+            builder = ajouter_cle_x_key_csr(builder, algo_classique, cle_xkey_privee)
 
         request = builder.sign(cle_privee, algorithm)
 
-        return CleCsrGenere(request, cle_privee, password, cle_x25519_privee)
+        return CleCsrGenere(request, cle_privee, password, cle_xkey_privee)
 
     @staticmethod
     def from_str(csr_str: str, cle: str, password: Optional[str] = None):
@@ -221,24 +252,36 @@ class CleCsrGenere:
 
         return cle_privee_bytes.decode('utf-8')
 
-    def get_pem_cle_x25519(self) -> Optional[str]:
-        """Get the independent X25519 private key as PKCS#8 PEM. Returns None if not present."""
+    def get_pem_cle_chiffrement(self) -> Optional[str]:
+        """Get the independent encryption private key as PKCS#8 PEM. Returns None if not present.
+
+        La cle est generique (X25519/X448/P-384/P-521) — l'algorithme est detecte au chargement.
+        """
         if self.__cle_x25519_privee is None:
             return None
-        cle_x25519_bytes = self.__cle_x25519_privee.private_bytes(
+        cle_xkey_bytes = self.__cle_x25519_privee.private_bytes(
             encoding=serialization.Encoding.PEM,
             format=serialization.PrivateFormat.PKCS8,
             encryption_algorithm=serialization.NoEncryption()
         )
-        return cle_x25519_bytes.decode('utf-8')
+        return cle_xkey_bytes.decode('utf-8')
+
+    def get_pem_cle_x25519(self) -> Optional[str]:
+        """Deprecated alias de get_pem_cle_chiffrement()."""
+        return self.get_pem_cle_chiffrement()
 
     @property
     def cle_privee(self):
         return self.__cle_privee
 
     @property
-    def cle_x25519_privee(self) -> Optional[X25519PrivateKey]:
-        """Get the independent X25519 private key (for v2 encryption)."""
+    def cle_xkey_privee(self):
+        """Cle privee de chiffrage independante (V2) — generique (X25519/X448/P-384/P-521)."""
+        return self.__cle_x25519_privee
+
+    @property
+    def cle_x25519_privee(self):
+        """Deprecated alias de cle_xkey_privee — nom hérité, la cle est generique."""
         return self.__cle_x25519_privee
 
     @property
@@ -439,32 +482,104 @@ def ajouter_user_id(builder: CertificateBuilder, user_id: str) -> CertificateBui
     return builder.add_extension(x509.UnrecognizedExtension(oid, value), critical=False)
 
 
-# ---- Dual-Key: X25519 Encryption Key Extension ----
+# ---- Dual-Key: X-Key encryption key extension (OID 1.2.3.4.7) ----
+# Valeur de l'extension: [encAlgo: 1 octet][cle publique brute] — cf. spec
+# key_handling §3.1. Codes: 0x01 x25519, 0x02 x448, 0x03 secp384r1, 0x04 secp521r1.
+# Les constantes de codes/longueurs sont partagees avec messages/cle_entree.py.
 
-ENC_X25519_VERSION = 1  # Version byte stored in extension value
-ENC_X25519_PUB_LEN = 32  # X25519 public key length in bytes
+ENC_X25519_VERSION = 1  # Deprecated alias — l'octet "version" est le code algo x25519 (0x01)
+ENC_X25519_PUB_LEN = 32  # Deprecated alias — longueur de la cle publique x25519
+
+
+def generer_cle_chiffrement(algo: str):
+    """
+    Generer une cle secrete de chiffrage independante (non derivee d'Ed25519).
+    :param algo: x25519 | x448 | secp384r1 | secp521r1
+    :return: Cle privee (X25519PrivateKey, X448PrivateKey ou ec.EllipticCurvePrivateKey)
+    """
+    if algo == ALGO_X25519:
+        return X25519PrivateKey.generate()
+    if algo == ALGO_X448:
+        return X448PrivateKey.generate()
+    if algo == ALGO_SECP384R1:
+        return ec.generate_private_key(ec.SECP384R1())
+    if algo == ALGO_SECP521R1:
+        return ec.generate_private_key(ec.SECP521R1())
+    raise ValueError("generer_cle_chiffrement: algo inconnu '%s' — valeurs supportees: %s" % (algo, ', '.join(ALGORITHMES_CLASSIQUES)))
 
 
 def generer_cle_x25519() -> X25519PrivateKey:
     """
-    Generer une cle secrete X25519 independante (non derivee d'Ed25519).
+    Deprecated alias de generer_cle_chiffrement('x25519').
     :return: Cle secrete X25519
     """
     return X25519PrivateKey.generate()
 
 
-def construire_valeur_extension_x25519(cle_publique_x25519: X25519PublicKey) -> bytes:
+def construire_valeur_extension_x_key(algo: str, cle_publique) -> bytes:
     """
-    Construire la valeur de l'extension X.509 pour la cle X25519.
-    Format : [version: 1 byte][x25519_public: 32 bytes]
-    :param cle_publique_x25519: Cle publique X25519
+    Construire la valeur de l'extension X.509 X-Key (OID 1.2.3.4.7).
+    Format : [code algo: 1 octet][cle publique brute]
+    Pour les courbes EC: point SEC1 uncompressed sans le prefixe 0x04 (X||Y).
+    :param algo: x25519 | x448 | secp384r1 | secp521r1
+    :param cle_publique: Cle publique correspondante
     :return: Valeur de l'extension en bytes
     """
-    pub_bytes = cle_publique_x25519.public_bytes(
-        encoding=serialization.Encoding.Raw,
-        format=serialization.PublicFormat.Raw
+    if algo not in NOM_VERS_CODE_X:
+        raise ValueError("construire_valeur_extension_x_key: algo inconnu '%s'" % algo)
+    code = NOM_VERS_CODE_X[algo]
+    pub_brute = cle_publique_brute(cle_publique)
+    taille_attendue = TAILLE_PUB_X_KEY[algo]
+    if len(pub_brute) != taille_attendue:
+        raise ValueError("construire_valeur_extension_x_key: cle publique '%s' de %d octets — attendu %d" % (algo, len(pub_brute), taille_attendue))
+    return bytes([code]) + pub_brute
+
+
+def valider_valeur_extension_x_key(valeur: bytes) -> str:
+    """
+    Valider la valeur d'une extension X-Key [code: 1 octet][cle publique brute].
+    Echec franc (ValueError) sur code inconnu ou longueur invalide.
+    :param valeur: Valeur brute de l'extension
+    :return: Nom de l'algorithme (x25519/x448/secp384r1/secp521r1)
+    """
+    if len(valeur) < 1:
+        raise ValueError("Extension X-Key: valeur vide")
+    code = valeur[0]
+    algo = CODE_VERS_NOM_X.get(code)
+    if algo is None:
+        raise ValueError("Extension X-Key: code d'algorithme inconnu 0x%02x" % code)
+    brute = valeur[1:]
+    taille_attendue = TAILLE_PUB_X_KEY[algo]
+    if len(brute) != taille_attendue:
+        raise ValueError("Extension X-Key: cle '%s' de %d octets — attendu %d" % (algo, len(brute), taille_attendue))
+    return algo
+
+
+def construire_valeur_extension_x25519(cle_publique_x25519: X25519PublicKey) -> bytes:
+    """
+    Deprecated alias de construire_valeur_extension_x_key('x25519', ...).
+    Format : [version: 1 byte][x25519_public: 32 bytes]
+    """
+    return construire_valeur_extension_x_key(ALGO_X25519, cle_publique_x25519)
+
+
+def ajouter_cle_x_key_csr(
+    builder: CertificateSigningRequestBuilder,
+    algo: str,
+    cle_privee
+) -> CertificateSigningRequestBuilder:
+    """
+    Ajouter l'extension X-Key (cle publique de chiffrage) a un CSR builder.
+    :param builder: CSR builder
+    :param algo: x25519 | x448 | secp384r1 | secp521r1
+    :param cle_privee: Cle privee de chiffrage pour extraire la cle publique
+    :return: Builder mis a jour
+    """
+    valeur = construire_valeur_extension_x_key(algo, cle_privee.public_key())
+    return builder.add_extension(
+        x509.UnrecognizedExtension(Extensions.OID_X_KEY, valeur),
+        critical=False
     )
-    return bytes([ENC_X25519_VERSION]) + pub_bytes
 
 
 def ajouter_cle_x25519_csr(
@@ -472,15 +587,26 @@ def ajouter_cle_x25519_csr(
     cle_x25519: X25519PrivateKey
 ) -> CertificateSigningRequestBuilder:
     """
-    Ajouter l'extension de cle publique X25519 a un CSR builder.
-    :param builder: CSR builder
-    :param cle_x25519: Cle X25519 pour extraire la cle publique
+    Deprecated alias de ajouter_cle_x_key_csr(builder, 'x25519', cle_x25519).
+    """
+    return ajouter_cle_x_key_csr(builder, ALGO_X25519, cle_x25519)
+
+
+def ajouter_cle_x_key_cert(
+    builder: CertificateBuilder,
+    algo: str,
+    cle_privee
+) -> CertificateBuilder:
+    """
+    Ajouter l'extension X-Key (cle publique de chiffrage) a un certificat builder.
+    :param builder: Cert builder
+    :param algo: x25519 | x448 | secp384r1 | secp521r1
+    :param cle_privee: Cle privee de chiffrage pour extraire la cle publique
     :return: Builder mis a jour
     """
-    cle_publique = cle_x25519.public_key()
-    valeur = construire_valeur_extension_x25519(cle_publique)
+    valeur = construire_valeur_extension_x_key(algo, cle_privee.public_key())
     return builder.add_extension(
-        x509.UnrecognizedExtension(Extensions.ENC_X25519_OID, valeur),
+        x509.UnrecognizedExtension(Extensions.OID_X_KEY, valeur),
         critical=False
     )
 
@@ -490,14 +616,6 @@ def ajouter_cle_x25519_cert(
     cle_x25519: X25519PrivateKey
 ) -> CertificateBuilder:
     """
-    Ajouter l'extension de cle publique X25519 a un certificat builder.
-    :param builder: Cert builder
-    :param cle_x25519: Cle X25519 pour extraire la cle publique
-    :return: Builder mis a jour
+    Deprecated alias de ajouter_cle_x_key_cert(builder, 'x25519', cle_x25519).
     """
-    cle_publique = cle_x25519.public_key()
-    valeur = construire_valeur_extension_x25519(cle_publique)
-    return builder.add_extension(
-        x509.UnrecognizedExtension(Extensions.ENC_X25519_OID, valeur),
-        critical=False
-    )
+    return ajouter_cle_x_key_cert(builder, ALGO_X25519, cle_x25519)
