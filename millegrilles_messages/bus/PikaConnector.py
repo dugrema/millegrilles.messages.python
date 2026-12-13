@@ -46,6 +46,10 @@ class MilleGrillesPikaConnector(ConnectionProvider):
         return self.__producer
 
     async def run(self):
+        # Nouvelle exécution (ex. après shutdown() lors d'un changement de runlevel):
+        # réinitialiser l'état d'arrêt de la session précédente.
+        self.__stop_event.clear()
+
         async with TaskGroup() as group:
             group.create_task(self._connection.run())
             group.create_task(self.__channel_thread())
@@ -54,7 +58,7 @@ class MilleGrillesPikaConnector(ConnectionProvider):
         # Ensure all channels shut down
         await self.__close_channels()
 
-        if self.__context.stopping is not True:
+        if self.__context.stopping is not True and self.__stop_event.is_set() is False:
             self.__logger.exception("MilleGrillesPikaConnector thread quit unexpectedly")
             self.__context.stop()
             raise ForceTerminateExecution()
@@ -62,11 +66,31 @@ class MilleGrillesPikaConnector(ConnectionProvider):
         self.__logger.info("MilleGrillesPikaConnector.run thread closed")
 
     async def __stop_thread(self):
-        await self.__context.wait()
+        # Se terminera à l'arrêt de l'application ou à l'arrêt gracieux du connecteur
+        stop_task = asyncio.ensure_future(self.__context.wait())
+        event_task = asyncio.ensure_future(self.__stop_event.wait())
+        try:
+            await asyncio.wait([stop_task, event_task], return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for task in (stop_task, event_task):
+                if not task.done():
+                    task.cancel()
         self.__stop_event.set()
 
     async def disconnect(self):
         self.__stop_event.set()
+
+    async def shutdown(self):
+        """
+        Arrêt gracieux du connecteur: ferme la connexion MQ et les canaux sans
+        arrêter l'application. Le connecteur peut être relancé avec run() par la
+        suite (ex. changement de runlevel lors du renouvellement des certificats).
+        """
+        self.__logger.info("Shutting down MQ bus connector")
+        self.__stop_event.set()
+        await self._connection.shutdown()
+        await self.__close_channels()
+        self.__logger.info("MQ bus connector shut down")
 
     async def __channel_thread(self):
         async with TaskGroup() as group:

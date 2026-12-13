@@ -40,21 +40,49 @@ class MilleGrillesPikaBusConnection(StopListener):
         self.__loop = asyncio.get_event_loop()
         self.__access_just_created = False
 
+        # Arrêt gracieux de la connexion (changement de runlevel, renouvellement
+        # du certificat manager) - la boucle de reconnexion est interrompue sans
+        # arrêter l'application. La connexion peut être relancée par run().
+        self.__shutdown = False
+        self.__event_shutdown = asyncio.Event()
+
         context.register_stop_listener(self)
 
     @property
     def connected(self):
         return self._connection and self._connection.is_open
 
+    @property
+    def shutting_down(self) -> bool:
+        return self.__shutdown
+
     async def stop(self):
         self.__event_connection_stopping.set()
 
+    async def shutdown(self):
+        """
+        Arrêt définitif de la boucle de connexion (sans arrêter l'application).
+        Utilisé pour les changements de runlevel: la connexion est fermée proprement
+        et run() se termine; un appel ultérieur à run() rétablit la connexion
+        (par exemple avec un certificat renouvelé).
+        """
+        self.__logger.info("Shutdown requested - MQ connection loop will stop")
+        self.__shutdown = True
+        self.__event_shutdown.set()
+        await self.stop()  # Débloque run_ioloop s'il attend la connexion
+
     async def run(self):
+        # Nouvelle exécution (ex. après shutdown() lors d'un changement de runlevel):
+        # réinitialiser les drapeaux/event d'arrêt de la session précédente.
+        self.__shutdown = False
+        self.__event_shutdown.clear()
+        self.__event_connection_stopping.clear()
+
         async with TaskGroup() as group:
             group.create_task(self.run_ioloop())
             group.create_task(self.maintenance_thread())
 
-        if self.__context.stopping is False:
+        if self.__context.stopping is False and self.__shutdown is False:
             self.__logger.error("PikaBusConnection thread exited abruptly, stopping application")
             self.__context.stop()
             raise ForceTerminateExecution()
@@ -62,8 +90,23 @@ class MilleGrillesPikaBusConnection(StopListener):
         self.__logger.info("MilleGrillesPikaBusConnection thread closed")
 
     async def maintenance_thread(self):
-        while self.__context.stopping is False:
-            await self.__context.wait(duration=30)
+        while self.__context.stopping is False and self.__shutdown is False:
+            await self.__wait_maintenance_cycle()
+
+    async def __wait_maintenance_cycle(self):
+        """
+        Attend jusqu'à 30s (comportement d'origine), mais se réveille
+        immédiatement si un arrêt gracieux (shutdown) ou de l'application est demandé.
+        """
+        stop_task = asyncio.ensure_future(self.__context.wait())
+        shutdown_task = asyncio.ensure_future(self.__event_shutdown.wait())
+        try:
+            await asyncio.wait([stop_task, shutdown_task], timeout=30,
+                               return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for task in (stop_task, shutdown_task):
+                if not task.done():
+                    task.cancel()
 
     async def connect(self):
         hostname = self.__context.configuration.mq_hostname
@@ -157,7 +200,7 @@ class MilleGrillesPikaBusConnection(StopListener):
         starting the IOLoop to block and allow the AsyncioConnection to operate.
 
         """
-        while self.__context.stopping is False:
+        while self.__context.stopping is False and self.__shutdown is False:
             self.__logger.info("run_ioloop Connecting to MQ bus")
 
             try:
@@ -174,6 +217,13 @@ class MilleGrillesPikaBusConnection(StopListener):
 
             await self.__event_connection_stopping.wait()
             await self.__on_disconnect_callback()
+
+            if self.__shutdown is True:
+                # Arrêt gracieux demandé (ex. changement de runlevel) - ne pas reconnecter
+                self.__logger.info("run_ioloop Shutting down - closing MQ bus connection")
+                if self._connection and self._connection.is_open:
+                    self._connection.close()
+                break
 
             self.__event_connection_stopping.clear()  # Reset flag for reconnect if applicable
             self.__logger.debug("run_ioloop Disconnecting from MQ bus")

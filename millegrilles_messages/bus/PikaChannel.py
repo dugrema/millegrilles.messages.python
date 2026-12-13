@@ -40,6 +40,9 @@ class MilleGrillesPikaChannel:
         self.__running = False
         self.__task_group: Optional[TaskGroup] = None
 
+        # Fermé proprement via close() (ex. changement de runlevel) - la boucle run() doit se terminer
+        self.__event_closed = asyncio.Event()
+
         self.ready = asyncio.Event()
         self.__waiting_send: dict[int, dict] = dict()
         self.__publish_count = 1
@@ -69,21 +72,46 @@ class MilleGrillesPikaChannel:
             except:
                 self.__logger.exception("Error processing delivery tag")
 
-    async def __stop_thread(self):
-        await self.__context.wait()
-        self.__q_change_event.set()
-
     async def run(self):
         self.__logger.info("Channel thread starting")
         self.__running = True
-        async with TaskGroup() as group:
-            self.__task_group = group
-            group.create_task(self.__stop_thread())
-            # for q in self.__queues:
-            #     group.create_task(q.run())
-        self.__task_group = None
+        self.__event_closed.clear()
+        try:
+            async with TaskGroup() as group:
+                self.__task_group = group
+                group.create_task(self.__stop_thread())
+                # Les tâches des files de messages sont ajoutées dynamiquement au
+                # groupe par start_consuming()/add_queue() et se terminent quand
+                # close() dépose None dans leur file.
+        finally:
+            self.__task_group = None
+            self.__running = False
 
         self.__logger.info("Channel thread closed")
+
+    async def __stop_thread(self):
+        """
+        Attend l'arrêt de l'application ou la fermeture du canal (close()) - premier
+        survient. Lorsque l'application s'arrête, les files sont fermées pour
+        débloquer leurs tâches de consommation (run()).
+        """
+        stop_task = asyncio.ensure_future(self.__context.wait())
+        closed_task = asyncio.ensure_future(self.__event_closed.wait())
+        app_stopping = False
+        try:
+            await asyncio.wait([stop_task, closed_task], return_when=asyncio.FIRST_COMPLETED)
+            app_stopping = stop_task.done() and not stop_task.cancelled() and stop_task.exception() is None
+        finally:
+            for task in (stop_task, closed_task):
+                if not task.done():
+                    task.cancel()
+        if app_stopping:
+            for q in list(self.__queues):
+                try:
+                    await q.close()
+                except Exception:
+                    self.__logger.info("Error closing queue during application stop: %s" % q)
+        self.__q_change_event.set()
 
     def add_queue(self, queue: MilleGrillesPikaQueueConsumer):
         queue.setup(self.__prefetch_count)
@@ -153,6 +181,8 @@ class MilleGrillesPikaChannel:
         await self.stop_consuming()
         for q in self.__queues:
             await q.close()
+        # Réveille la boucle run() pour qu'elle se termine (ex. changement de runlevel)
+        self.__event_closed.set()
 
     async def set_qos(self):
         event = asyncio.Event()

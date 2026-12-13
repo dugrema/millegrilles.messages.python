@@ -91,6 +91,10 @@ class MilleGrillesPikaQueueConsumer:
         self.__async_queue: Optional[asyncio.Queue[Union[RawMessageWrapper, None]]] = None
         self.__running = False
 
+        # Suivi de la fermeture (close()) - idempotence et réveil des boucles dépendantes
+        self.__close_sent = False
+        self._event_closed = asyncio.Event()
+
         # Dynamic values
         self.auto_name: Optional[str] = None
         self.__channel: Optional[Channel] = None
@@ -136,7 +140,19 @@ class MilleGrillesPikaQueueConsumer:
             await self.stop_consuming()
         except Exception as e:
             self.__logger.info("Error stop consuming: %s" % e)
-        await self.__async_queue.put(None)  # Makes the async run exit if appropriate
+        if not self.__close_sent:
+            self.__close_sent = True
+            # Makes the async run exit if appropriate - put_nowait: la file peut
+            # être pleine si le consommateur est déjà terminé (arrêt de l'application).
+            try:
+                self.__async_queue.put_nowait(None)
+            except asyncio.QueueFull:
+                try:
+                    self.__async_queue.get_nowait()  # Libérer de la place
+                except asyncio.QueueEmpty:
+                    pass
+                self.__async_queue.put_nowait(None)
+        self._event_closed.set()  # Réveille les boucles de maintenance (ex. file de réponse)
 
     def add_routing_key(self, routing_key: RoutingKey):
         if self.__running:
@@ -175,6 +191,10 @@ class MilleGrillesPikaQueueConsumer:
                 self.auto_name = self.name
             else:
                 raise Exception('queue not initialized')
+
+        # Réinitialisation pour une nouvelle exécution de run() (après close())
+        self.__close_sent = False
+        self._event_closed.clear()
 
         async with TaskGroup() as group:
             group.create_task(self.__run_consume())
@@ -475,7 +495,7 @@ class MilleGrillesPikaReplyQueueConsumer(MilleGrillesPikaQueueConsumer):
         self.__logger.info("MilleGrillesPikaReplyQueueConsumer %s thread closed" % self.name)
 
     async def __thread_maintain_correlations(self):
-        while self._context.stopping is False:
+        while self._context.stopping is False and not self._event_closed.is_set():
             # List expired correlation ids
             expired_ids = list()
             for c in self.__correlations.values():
@@ -492,7 +512,12 @@ class MilleGrillesPikaReplyQueueConsumer(MilleGrillesPikaQueueConsumer):
                 except KeyError:
                     pass
 
-            await self._context.wait(5)
+            try:
+                # Quitter immédiatement si la file est fermée (changement de runlevel)
+                await asyncio.wait_for(self._event_closed.wait(), timeout=5)
+                break
+            except asyncio.TimeoutError:
+                pass
 
     async def __on_reply_message(self, message: MessageWrapper):
         # Verify message
