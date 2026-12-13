@@ -214,6 +214,37 @@ def test_generer_cle_chiffrement_types():
         generer_cle_chiffrement('inconnu')
 
 
+@pytest.mark.parametrize('algo,code', TOUTS_ALGOS)
+def test_signer_configuration_chemin_certissuer(algo, code):
+    """Chemin certissuer (CertificatsConfiguration.signer_configuration) —
+    l'extension X-Key du CSR est coppee et verifiee pour tous les algorithmes."""
+    from millegrilles_messages.certificats.CertificatsConfiguration import signer_configuration
+
+    root = generer_self_signed_ed25519('MilleGrilles-TEST')
+    csr_genere = CleCsrGenere.build('module-test', 'IDMG-TEST', algo_classique=algo)
+    configuration = {'roles': ['test'], 'exchanges': ['3.protege']}
+
+    enveloppe = signer_configuration(root.clecertificat, csr_genere.get_pem_csr(), configuration)
+    ext = enveloppe.certificat.extensions.get_extension_for_oid(OID_X_KEY)
+    assert bytes(ext.value.value) == _ext_x_key_du_csr(csr_genere)
+
+
+def test_signer_configuration_rejette_extension_malformee():
+    """Le chemin certissuer rejette une extension X-Key malformee (validation stricte)."""
+    from millegrilles_messages.certificats.CertificatsConfiguration import signer_configuration
+
+    root = generer_self_signed_ed25519('MilleGrilles-TEST')
+    builder = CertificateSigningRequestBuilder()
+    builder = builder.add_extension(
+        x509.UnrecognizedExtension(OID_X_KEY, bytes([0x03]) + b'\x00' * 10),  # P-384 trop court
+        critical=False
+    )
+    csr_genere = CleCsrGenere.build('module-test', 'IDMG-TEST', builder=builder)
+
+    with pytest.raises(ValueError):
+        signer_configuration(root.clecertificat, csr_genere.get_pem_csr(), {'roles': ['test']})
+
+
 def test_ajouter_cle_x_key_csr_builder():
     """ajouter_cle_x_key_csr produit la meme extension que build()."""
     from cryptography.x509.oid import NameOID
