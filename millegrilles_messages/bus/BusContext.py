@@ -375,6 +375,7 @@ def _load_ssl_context(configuration: MilleGrillesBusConfiguration, client=False)
     LOGGER.debug("Load web certificate %s" % configuration.cert_path)
     try:
         ssl_context.load_verify_locations(cafile=configuration.ca_path)
+        LOGGER.info(f"TLS CA certificates used (client? {client}): {ssl_context.get_ca_certs()}")
         ssl_context.load_cert_chain(configuration.private_cert_path, configuration.key_path)
     except FileNotFoundError:
         files = "%s or %s or %s" % (configuration.cert_path, configuration.key_path, configuration.ca_path)
